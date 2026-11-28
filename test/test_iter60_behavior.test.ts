@@ -562,7 +562,7 @@ describe('EB12 - README documents forwardHeaders / FORWARD_HEADERS', () => {
       table.push(lines[i] ?? '');
     }
     const dataRows = table.slice(1).filter((l) => !/^\|\s*-/.test(l));
-    expect(dataRows).toHaveLength(16); // 9th row: onDownstreamCall (iter-77), 10th: graphqlEndpoint (iter-98), 11th: compressMinBytes (iter-99), 12th: coalesceInFlight (iter-100), 13th: downstreamCacheTtlMs (iter-105), 14th: serverTiming (iter-110), 15th: maxRequestBytes (iter-114), 16th: authenticate (iter-115)
+    expect(dataRows).toHaveLength(17); // 9th row: onDownstreamCall (iter-77), 10th: graphqlEndpoint (iter-98), 11th: compressMinBytes (iter-99), 12th: coalesceInFlight (iter-100), 13th: downstreamCacheTtlMs (iter-105), 14th: serverTiming (iter-110), 15th: maxRequestBytes (iter-114), 16th: authenticate (iter-115), 17th: restBaseUrls (iter-119)
     expect(dataRows.some((l) => l.includes('`forwardHeaders`'))).toBe(true);
   });
 

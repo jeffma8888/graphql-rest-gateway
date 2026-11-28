@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-119
+    lenses: narrative-and-docs, new-capability
+    - Candidate A1 -- The docs promise "a GET started after a write never joins a fill sent before it", but with `coalesceInFlight` on it does, so a caller's read right after its own `addReview` can miss that review
+    - Candidate A2 -- GraphiQL's docs for the by-id roots and `authors` name none of the field-specific error codes they emit; make every root field's SDL description list its codes and pin that to live behaviour
+    - Candidate A3 -- `package.json` has said 1.0.0 for all 81 commits while ~10 default-visible behaviour changes shipped. Add an "Upgrading" record of each change and its off-switch, with a guard that every default-ON option has an entry
+    - Candidate B1 -- Split REST estates: `restBaseUrls: { authors?, books?, reviews? }` sends each resource family to its own origin, so one gateway can front a catalog service and a reviews service
+    - Candidate B2 -- Retry-safe writes: `addReview(..., idempotencyKey: String)`, where a retry with the same caller and key returns the first review instead of storing a duplicate
+    - Candidate B3 -- `@stream` on list fields (row 96), re-measured: one SDL line makes it work at unchanged call counts, but it gives no earlier first byte on any batched shape
+    winner: B1
+    ship: pending (not yet decided)
   iter-118
     lenses: narrative-and-docs
     - Candidate A1 -- A write clears only the cache entries it can change: after `addReview`, SAMPLE costs 1 call / ~57 ms instead of 3 / 173 ms, and an author detail costs 0 calls instead of 2 (fresh)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- The shipped `.d.ts` explains itself: 27 of 51 public exports and members have no TSDoc, including `createGateway`, `GatewayServer.close`, the required `restBaseUrl`, `maxDepth`/`maxComplexity` and `NAIVE`. A compiler-API guard keeps it at 0
     - Candidate B3 -- "What the gateway refuses by default": one README table of the 12 limits that apply without opt-in, with each one's error code and off-switch (or "fixed"), and a guard that pins every number to its exported source constant
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED 37bc042
   iter-117
     lenses: simplification-and-deletion, performance-and-throughput
     - A1 -- `maxBatchSize` and `maxDownstreamCalls` use the library's one `assertPositiveInt` rule: delete `validateMaxBatchSize` and the second boot-time `validateMaxDownstreamCalls` call (fresh)
@@ -841,4 +851,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-84 scouted iterations
+85 scouted iterations

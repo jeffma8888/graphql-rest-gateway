@@ -1,4 +1,5 @@
 import type { GatewayOptions } from './server.js';
+import { REST_FAMILIES } from './datasources/rest-client.js';
 
 /**
  * Boot-time validation of the library options object. WHY it exists: the CLI
@@ -35,6 +36,7 @@ const KNOWN_KEY_SET: Record<keyof GatewayOptions, true> = {
   serverTiming: true,
   maxRequestBytes: true,
   authenticate: true,
+  restBaseUrls: true,
 };
 const KNOWN_KEYS: readonly string[] = Object.keys(KNOWN_KEY_SET);
 
@@ -161,15 +163,35 @@ function describeUrl(value: unknown): string {
  * Required, and only http(s): `localhost:4001` parses with protocol
  * `localhost:`. Credentials are refused (see {@link credentialsError}). A
  * query string or fragment stays accepted (and ignored) here, as the README
- * documents; only the CLI rejects it.
+ * documents; only the CLI rejects it. `name` lets `restBaseUrls.<family>`
+ * share the rule under its own key.
  */
-function assertRestBaseUrl(value: unknown): void {
+function assertRestBaseUrl(value: unknown, name: string = 'restBaseUrl'): void {
   const url = typeof value === 'string' && URL.canParse(value) ? new URL(value) : undefined;
   if (typeof value !== 'string' || url === undefined || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
-    throw new TypeError(`restBaseUrl must be an absolute http(s) URL, got ${describeUrl(value)}`);
+    throw new TypeError(`${name} must be an absolute http(s) URL, got ${describeUrl(value)}`);
   }
-  const credentials = credentialsError('restBaseUrl', value, url);
+  const credentials = credentialsError(name, value, url);
   if (credentials !== undefined) throw new TypeError(credentials);
+}
+
+/**
+ * A plain object keyed only by the closed family set. WHY an unknown key
+ * throws even when `undefined`: a typo (`review`) would otherwise silently
+ * send that family to `restBaseUrl` and 404 there.
+ */
+function assertRestBaseUrls(value: unknown): void {
+  if (value === undefined) return;
+  const allowed = REST_FAMILIES.join(', ');
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TypeError(`restBaseUrls must be an object with optional keys ${allowed}, got ${describeUrl(value)}`);
+  }
+  for (const [key, url] of Object.entries(value)) {
+    if (!(REST_FAMILIES as readonly string[]).includes(key)) {
+      throw new TypeError(`restBaseUrls.${key} is not a resource family (allowed keys: ${allowed})`);
+    }
+    if (url !== undefined) assertRestBaseUrl(url, `restBaseUrls.${key}`);
+  }
 }
 
 /** Omitted means default; `NaN`/`Infinity`/`0`/`2.5`/`"10"`/`null` are all rejected. */
@@ -263,6 +285,7 @@ export function validateGatewayOptions(opts: unknown): asserts opts is GatewayOp
   assertObject(opts);
   assertKnownKeys(opts);
   assertRestBaseUrl(opts.restBaseUrl);
+  assertRestBaseUrls(opts.restBaseUrls);
   assertPositiveInt('maxDepth', opts.maxDepth);
   assertPositiveInt('maxComplexity', opts.maxComplexity);
   assertPositiveInt('downstreamTimeoutMs', opts.downstreamTimeoutMs, MAX_TIMEOUT_MS);

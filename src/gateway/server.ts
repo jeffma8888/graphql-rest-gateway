@@ -10,6 +10,7 @@ import {
   validateForwardHeaders,
   validateMaxDownstreamCalls,
   type DownstreamCallHook,
+  type RestBaseUrls,
 } from './datasources/rest-client.js';
 import { AuthorDataSource } from './datasources/index.js';
 import type { LoaderOptions } from './loaders.js';
@@ -148,6 +149,16 @@ export interface GatewayOptions {
    * later slice. Never called for `/healthz`, `/readyz` or a 413.
    */
   authenticate?: Authenticate;
+  /**
+   * Library-only split REST estate: a separate origin per resource family,
+   * the first path segment of the downstream route (`authors`, `books`,
+   * `reviews`), e.g. a `reviews` origin for a separate reviews service. An unset
+   * family uses `restBaseUrl`. WHY: legacy REST is rarely one service, and a
+   * reverse proxy in front would put a second hop behind this edge. Each URL
+   * follows `restBaseUrl`'s rules (path prefix kept); `forwardHeaders` go to
+   * every origin, and `/readyz` probes only the `authors` origin.
+   */
+  restBaseUrls?: RestBaseUrls;
 }
 
 type YogaInstance = YogaServerInstance<Record<string, never>, GatewayContext>;
@@ -475,6 +486,7 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
     if (!context) {
       context = createContext({
         restBaseUrl: opts.restBaseUrl,
+        restBaseUrls: opts.restBaseUrls,
         authorization: request.headers.get('authorization'),
         auth: authenticate ? verifyAuth(authenticate, request) : undefined,
         loaderOptions: opts.loaderOptions,
@@ -514,7 +526,8 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
         },
       },
       healthzPlugin(),
-      readyzPlugin(opts.restBaseUrl, opts.downstreamTimeoutMs),
+      // The probe's route is `/authors`, so it follows that family's origin.
+      readyzPlugin(opts.restBaseUrls?.authors ?? opts.restBaseUrl, opts.downstreamTimeoutMs),
       securityPlugin(maxDepth, maxComplexity),
       deferAcceptPlugin(),
       queryComplexityPlugin(maxComplexity, 5),

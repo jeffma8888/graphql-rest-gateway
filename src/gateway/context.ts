@@ -1,5 +1,11 @@
 import { GraphQLError } from 'graphql';
-import { RestClient, type DownstreamCache, type DownstreamCallHook, type InFlightCalls } from './datasources/rest-client.js';
+import {
+  RestClient,
+  type DownstreamCache,
+  type DownstreamCallHook,
+  type InFlightCalls,
+  type RestBaseUrls,
+} from './datasources/rest-client.js';
 import { buildDataSources, type DataSources } from './datasources/index.js';
 import { buildLoaders, BATCHED, type Loaders, type LoaderOptions } from './loaders.js';
 import { buildServices, type Services } from './services.js';
@@ -27,6 +33,8 @@ export interface GatewayContext {
 
 export interface CreateContextOptions {
   restBaseUrl?: string;
+  /** Per-family origin overrides (`createGateway`'s `restBaseUrls`); unset families use `restBaseUrl`. */
+  restBaseUrls?: RestBaseUrls;
   /** Inject a pre-built client (tests/benchmark read its stats afterwards). */
   restClient?: RestClient;
   authorization?: string | null;
@@ -146,10 +154,11 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
 
 export function createContext(opts: CreateContextOptions): GatewayContext {
   const loaderOptions = opts.loaderOptions ?? BATCHED;
+  const fallback = opts.restBaseUrl ?? 'http://127.0.0.1:4001';
   const restClient =
     opts.restClient ??
     new RestClient(
-      opts.restBaseUrl ?? 'http://127.0.0.1:4001',
+      opts.restBaseUrls ? { ...opts.restBaseUrls, fallback } : fallback,
       opts.downstreamTimeoutMs,
       opts.maxDownstreamCalls,
       opts.downstreamHeaders,

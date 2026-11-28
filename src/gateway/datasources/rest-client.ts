@@ -20,6 +20,39 @@ export type QueryParams = Record<string, string | number | ReadonlyArray<string>
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 /**
+ * The downstream resource families, each the first path segment of its routes
+ * (`/authors`, `/authors/by-ids` → `authors`). WHY a closed set: the SDL's
+ * three resources are the contract, so an arbitrary route map would only add
+ * ways to mis-route a call.
+ */
+export const REST_FAMILIES = ['authors', 'books', 'reviews'] as const;
+export type RestFamily = (typeof REST_FAMILIES)[number];
+
+/** Per-family origin overrides (`createGateway`'s `restBaseUrls`); an unset family uses the fallback. */
+export type RestBaseUrls = { readonly [F in RestFamily]?: string };
+
+/** A split REST estate: `fallback` (`restBaseUrl`) plus any per-family origin. */
+export interface RestOrigins extends RestBaseUrls {
+  readonly fallback: string;
+}
+
+function isFamily(segment: string): segment is RestFamily {
+  return (REST_FAMILIES as readonly string[]).includes(segment);
+}
+
+/**
+ * The base URL that serves `path`. WHY chosen per path, here: every call
+ * (batched, naive, list, prefetch, write) builds its URL through this client,
+ * so one lookup routes all of them and the route template the hook reports
+ * stays origin-free.
+ */
+function baseFor(base: string | RestOrigins, path: string): string {
+  if (typeof base === 'string') return base;
+  const segment = path.split('/')[1] ?? '';
+  return (isFamily(segment) ? base[segment] : undefined) ?? base.fallback;
+}
+
+/**
  * Joins an absolute route path onto the base URL *keeping* the base's path
  * prefix. WHY not `new URL(path, base)`: WHATWG resolution of an absolute path
  * discards the base pathname, so a legacy service mounted at `http://h/api/v1`
@@ -28,9 +61,10 @@ const DEFAULT_TIMEOUT_MS = 30_000;
  * The base's query string and fragment are not carried over, as before.
  * The base is parsed per call (not pre-parsed in the constructor) on purpose:
  * an invalid base must keep failing at request time, not at construction.
+ * A split estate picks the family's origin first (see {@link baseFor}).
  */
-function joinBaseUrl(baseUrl: string, path: string): URL {
-  const url = new URL(baseUrl);
+function joinBaseUrl(base: string | RestOrigins, path: string): URL {
+  const url = new URL(baseFor(base, path));
   url.pathname = url.pathname.replace(/\/+$/, '') + path;
   url.search = '';
   url.hash = '';
@@ -492,6 +526,8 @@ export class RestClient {
   };
 
   /**
+   * @param baseUrl One backend origin, or a split estate's {@link RestOrigins}
+   *   (each route goes to its family's origin, else `fallback`).
    * @param maxCalls Hard ceiling on calls this client may *send* (undefined =
    *   unlimited). WHY on the client: it is already the per-request counter
    *   behind `extensions.downstreamCalls`, so the budget is enforced on the
@@ -517,7 +553,7 @@ export class RestClient {
    *   undefined; left unset under NAIVE loaders for the same reason.
    */
   constructor(
-    private readonly baseUrl: string,
+    private readonly baseUrl: string | RestOrigins,
     timeoutMs?: number,
     private readonly maxCalls?: number,
     private readonly headers: Readonly<Record<string, string>> = {},

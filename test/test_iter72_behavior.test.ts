@@ -51,6 +51,7 @@ const KNOWN = [
   'serverTiming',
   'maxRequestBytes',
   'authenticate',
+  'restBaseUrls',
 ] as const;
 
 const AUTHOR_Q = '{ author(id:"a1"){ id name } }';
@@ -503,7 +504,7 @@ describe('EB13 - README Options table', () => {
     expect(prose).toMatch(/maxComplexity`?\s*1000/);
   });
 
-  it('the README table lists exactly the sixteen known keys', () => {
+  it('the README table lists exactly the seventeen known keys', () => {
     expect(optionsTableKeys(optionsBlock()).sort()).toEqual([...KNOWN].sort());
   });
 });
@@ -526,13 +527,14 @@ const VALID: Record<string, unknown> = {
   serverTiming: true,
   maxRequestBytes: 1048576,
   authenticate: () => null,
+  restBaseUrls: { reviews: 'http://127.0.0.1:4001' },
 };
 
 describe('Drift guard - README GatewayOptions table vs validator', () => {
   const keys = optionsTableKeys(README.slice(README.indexOf('**`GatewayOptions`**'), README.indexOf('**`BackendOptions`**')));
 
   it('the table is non-empty and every row has a known valid value', () => {
-    expect(keys.length).toBe(16);
+    expect(keys.length).toBe(17);
     for (const k of keys) expect(VALID).toHaveProperty(k);
   });
 
