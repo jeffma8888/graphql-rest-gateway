@@ -93,7 +93,8 @@ export interface GatewayOptions {
    * burst of identical dashboard queries otherwise pays the backend once per
    * request. Nothing is cached: the entry goes when the call settles. The
    * sender counts, budgets and reports the call; a joined call counts 0 in
-   * `downstreamCalls`. No effect under NAIVE loaders (`cache: false`).
+   * `downstreamCalls`. No effect when `loaderOptions` has `cache: false`
+   * (NAIVE included), so an uncached run shows every call it makes.
    */
   coalesceInFlight?: boolean;
   /**
@@ -106,7 +107,10 @@ export interface GatewayOptions {
    * expires. Only contract-valid 2xx bodies are kept, at most 1000 entries
    * (oldest evicted first), and every write this gateway sends clears it. A
    * hit counts 0 in `downstreamCalls`, uses no `maxDownstreamCalls` unit and
-   * fires no `onDownstreamCall`. Never used by `/readyz` or under NAIVE loaders.
+   * fires no `onDownstreamCall`. Never used by `/readyz`, nor when
+   * `loaderOptions` has `cache: false` (NAIVE included), so an uncached run
+   * shows every call it makes: `{ batch: true, cache: false }` repeats at full
+   * cost while `{ batch: false, cache: true }` repeats at 0.
    */
   downstreamCacheTtlMs?: number;
   /**

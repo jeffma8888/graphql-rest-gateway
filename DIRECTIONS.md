@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-118
+    lenses: narrative-and-docs
+    - Candidate A1 -- A write clears only the cache entries it can change: after `addReview`, SAMPLE costs 1 call / ~57 ms instead of 3 / 173 ms, and an author detail costs 0 calls instead of 2 (fresh)
+    - Candidate A2 -- Row 132, re-measured: the TTL cache answers per-key lookups from batched by-key bodies, so a detail view after the dashboard costs 1 call instead of 3 (118 ms → ~55 ms)
+    - Candidate A3 -- Row 133, re-measured: `ETag` + `If-None-Match` → 304 on successful GraphQL GET JSON replies, so an unchanged repeat poll costs 0 body bytes instead of 2227 B (505 B gzip)
+    - Candidate B1 -- The shared-cache and coalescing docs name the wrong switch: they say "no effect under NAIVE loaders", but the real gate is `loaderOptions.cache === false`, so `{ batch: true, cache: false }` silently gets no TTL cache and no coalescing
+    - Candidate B2 -- The shipped `.d.ts` explains itself: 27 of 51 public exports and members have no TSDoc, including `createGateway`, `GatewayServer.close`, the required `restBaseUrl`, `maxDepth`/`maxComplexity` and `NAIVE`. A compiler-API guard keeps it at 0
+    - Candidate B3 -- "What the gateway refuses by default": one README table of the 12 limits that apply without opt-in, with each one's error code and off-switch (or "fixed"), and a guard that pins every number to its exported source constant
+    winner: B1
+    ship: pending (not yet decided)
   iter-117
     lenses: simplification-and-deletion, performance-and-throughput
     - A1 -- `maxBatchSize` and `maxDownstreamCalls` use the library's one `assertPositiveInt` rule: delete `validateMaxBatchSize` and the second boot-time `validateMaxDownstreamCalls` call (fresh)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- `ETag` + `If-None-Match` → 304 on successful GraphQL GET JSON replies: an unchanged repeat poll costs 0 body bytes instead of 2922 B (600 B gzip) (row 133)
     - Candidate B3 -- Stale-while-revalidate for `downstreamCacheTtlMs`: opt-in `downstreamCacheStaleMs` serves the expired body while ONE background fill per key refreshes it (expiry spike 181 ms → about 1-3 ms) (row 134)
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED f4296a2
   iter-116
     lenses: integration-and-adoption
     - Candidate A1 -- `npm start` can authenticate for real: an `AUTH_KEYS_FILE` API-key table wired to the shipped `authenticate` seam
@@ -831,4 +841,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-83 scouted iterations
+84 scouted iterations
