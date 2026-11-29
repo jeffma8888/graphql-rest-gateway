@@ -397,14 +397,14 @@ describe('EB9: TTL cache across origins', () => {
   });
 });
 
-describe('EB10: /readyz follows the authors family', () => {
-  it('split estate: /readyz is 200 and the probe GET /authors reaches catalog, not reviews', async () => {
+describe('EB10: /readyz probes every distinct origin', () => {
+  it('split estate: /readyz is 200 with GET /authors on catalog and one GET /reviews/by-book on reviews', async () => {
     await withSplit({}, async ({ gw, catalog, reviews }) => {
       const res = await gw.fetch('http://gateway.local/readyz');
       expect(res.status).toBe(200);
       await sleep(10);
       expect(catalog.log).toContain('GET /authors');
-      expect(reviews.log).toEqual([]);
+      expect(reviews.log).toEqual(['GET /reviews/by-book']);
     });
   });
 
@@ -421,10 +421,12 @@ describe('EB10: /readyz follows the authors family', () => {
     });
   });
 
-  it('control: reviews on a closed port leaves /readyz at 200', async () => {
+  it('control: reviews on a closed port makes /readyz 503 with family reviews', async () => {
     await withBackends([() => true], async ([b]) => {
       await withGw({ restBaseUrl: b!.url, restBaseUrls: { reviews: CLOSED } }, async (gw) => {
-        expect((await gw.fetch('http://gateway.local/readyz')).status).toBe(200);
+        const res = await gw.fetch('http://gateway.local/readyz');
+        expect(res.status).toBe(503);
+        expect(await res.json()).toEqual({ status: 'unready', code: 'DOWNSTREAM_UNREACHABLE', family: 'reviews' });
       });
     });
   });
@@ -490,7 +492,7 @@ describe('EB12: library-only + docs', () => {
     expect(r).toMatch(/first path segment/);
     expect(r).toContain('forwardHeaders');
     expect(r).toMatch(/every origin/);
-    expect(r).toMatch(/`\/readyz` probes only the authors origin/);
+    expect(r).toMatch(/`\/readyz` probes every distinct origin/);
   });
 
   it('the GatewayOptions table has exactly 17 rows', () => {

@@ -10,9 +10,11 @@ import {
   validateForwardHeaders,
   validateMaxDownstreamCalls,
   type DownstreamCallHook,
+  REST_FAMILIES,
   type RestBaseUrls,
+  type RestFamily,
 } from './datasources/rest-client.js';
-import { AuthorDataSource } from './datasources/index.js';
+import { AuthorDataSource, BookDataSource, ReviewDataSource } from './datasources/index.js';
 import type { LoaderOptions } from './loaders.js';
 import { createDrainAwareListener } from '../http-adapter.js';
 import { depthLimit } from './security/depth-limit.js';
@@ -156,7 +158,12 @@ export interface GatewayOptions {
    * family uses `restBaseUrl`. WHY: legacy REST is rarely one service, and a
    * reverse proxy in front would put a second hop behind this edge. Each URL
    * follows `restBaseUrl`'s rules (path prefix kept); `forwardHeaders` go to
-   * every origin, and `/readyz` probes only the `authors` origin.
+   * every origin, and `/readyz` probes every distinct origin once,
+   * concurrently: `authors` with its first page, `books` with
+   * `/books/by-ids?ids=__readyz__`, `reviews` with
+   * `/reviews/by-book?bookIds=__readyz__` (the first family in that order
+   * names a shared origin). A split estate's 503 adds `family`, the first
+   * failing family in the order `authors`, `books`, `reviews`.
    */
   restBaseUrls?: RestBaseUrls;
 }
@@ -242,26 +249,79 @@ function healthzPlugin(): Plugin {
 /** A readiness verdict: the HTTP status and JSON body every waiting probe gets. */
 interface Readiness {
   status: 200 | 503;
-  body: { status: 'ready' } | { status: 'unready'; code: string };
+  body: { status: 'ready' } | { status: 'unready'; code: string; family?: RestFamily };
+}
+
+/** One readiness probe: a distinct origin and the family whose route probes it. */
+interface ReadinessProbe {
+  family: RestFamily;
+  origin: string;
+}
+
+/** An id no backend holds, so a by-key probe reads one empty row array. */
+const READYZ_SENTINEL = '__readyz__';
+
+/**
+ * Each family's cheapest read, through the same data source (and so the same
+ * contract reader) the resolvers use. WHY by-key routes with a sentinel for
+ * books and reviews: those families have no list route, and an unknown id
+ * answers `[]`, which proves the route and its contract without loading data.
+ */
+const PROBE_READS: Readonly<Record<RestFamily, (client: RestClient) => Promise<unknown>>> = {
+  authors: (client) => new AuthorDataSource(client).listAuthors(0, 1),
+  books: (client) => new BookDataSource(client).booksByIds([READYZ_SENTINEL]),
+  reviews: (client) => new ReviewDataSource(client).reviewsByBookIds([READYZ_SENTINEL]),
+};
+
+/**
+ * One probe per distinct effective origin (exact-string compare), named after
+ * the first family in `REST_FAMILIES` order that routes to it. WHY distinct
+ * origins, not families: readiness means "can reach every backend it routes
+ * to", and a single-origin gateway must keep its one `/authors` page probe.
+ */
+function readinessPlan(restBaseUrl: string, restBaseUrls: RestBaseUrls | undefined): ReadinessProbe[] {
+  const plan: ReadinessProbe[] = [];
+  for (const family of REST_FAMILIES) {
+    const origin = restBaseUrls?.[family] ?? restBaseUrl;
+    if (!plan.some((probe) => probe.origin === origin)) plan.push({ family, origin });
+  }
+  return plan;
 }
 
 /**
- * Fetches the first `/authors` page through the same data source (and so the
- * same contract reader) the resolvers use. WHY a fresh client per check, with
- * no forwarded headers and no budget: the probe belongs to no caller, so it
- * must never carry one caller's credential or spend one caller's budget, and
- * nothing from an earlier check (a counter, a result) may leak into the next.
- * The code is the typed downstream error's own `extensions.code`, so the probe
- * and GraphQL clients name the same failure the same way.
+ * Runs one probe and returns its failure, or undefined when ready. WHY a
+ * fresh client per probe, with no forwarded headers and no budget: the probe
+ * belongs to no caller, so it must never carry one caller's credential or
+ * spend one caller's budget, and nothing from an earlier check (a counter, a
+ * result) may leak into the next. The code is the typed downstream error's
+ * own `extensions.code`, so the probe and GraphQL clients name the same
+ * failure the same way.
  */
-async function checkReadiness(restBaseUrl: string, timeoutMs: number | undefined): Promise<Readiness> {
+async function probeFailure(
+  probe: ReadinessProbe,
+  timeoutMs: number | undefined,
+): Promise<{ family: RestFamily; code: string } | undefined> {
   try {
-    await new AuthorDataSource(new RestClient(restBaseUrl, timeoutMs)).listAuthors(0, 1);
-    return { status: 200, body: { status: 'ready' } };
+    await PROBE_READS[probe.family](new RestClient(probe.origin, timeoutMs));
+    return undefined;
   } catch (err: unknown) {
     const code = err instanceof GraphQLError ? err.extensions.code : undefined;
-    return { status: 503, body: { status: 'unready', code: typeof code === 'string' ? code : 'DOWNSTREAM_UNREACHABLE' } };
+    return { family: probe.family, code: typeof code === 'string' ? code : 'DOWNSTREAM_UNREACHABLE' };
   }
+}
+
+/**
+ * Probes every origin concurrently and waits for all of them (never short-
+ * circuits), so the verdict is the first failure in plan order whatever
+ * order the probes settle in. `family` appears only on a split estate, so a
+ * single-origin body stays exactly `{status, code}`.
+ */
+async function checkReadiness(plan: readonly ReadinessProbe[], timeoutMs: number | undefined): Promise<Readiness> {
+  const failures = await Promise.all(plan.map((probe) => probeFailure(probe, timeoutMs)));
+  const failure = failures.find((f) => f !== undefined);
+  if (!failure) return { status: 200, body: { status: 'ready' } };
+  const { code, family } = failure;
+  return { status: 503, body: plan.length > 1 ? { status: 'unready', code, family } : { status: 'unready', code } };
 }
 
 /**
@@ -271,10 +331,10 @@ async function checkReadiness(restBaseUrl: string, timeoutMs: number | undefined
  * cached: a cached verdict would keep routing to a backend that just died,
  * or keep refusing one that just recovered.
  */
-function readyzPlugin(restBaseUrl: string, timeoutMs: number | undefined): Plugin {
+function readyzPlugin(plan: readonly ReadinessProbe[], timeoutMs: number | undefined): Plugin {
   let inFlight: Promise<Readiness> | null = null;
   const check = (): Promise<Readiness> => {
-    inFlight ??= checkReadiness(restBaseUrl, timeoutMs).finally(() => {
+    inFlight ??= checkReadiness(plan, timeoutMs).finally(() => {
       inFlight = null;
     });
     return inFlight;
@@ -526,8 +586,7 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
         },
       },
       healthzPlugin(),
-      // The probe's route is `/authors`, so it follows that family's origin.
-      readyzPlugin(opts.restBaseUrls?.authors ?? opts.restBaseUrl, opts.downstreamTimeoutMs),
+      readyzPlugin(readinessPlan(opts.restBaseUrl, opts.restBaseUrls), opts.downstreamTimeoutMs),
       securityPlugin(maxDepth, maxComplexity),
       deferAcceptPlugin(),
       queryComplexityPlugin(maxComplexity, 5),

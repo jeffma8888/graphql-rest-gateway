@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-120
+    lenses: new-capability, hardening/DX
+    - Candidate A1 -- Serve-stale-on-error: opt-in `downstreamCacheStaleIfErrorMs` answers a GET from its last good TTL body when the REST backend is failing, instead of `data:null`
+    - Candidate A2 -- Per-caller edge rate limit: opt-in `rateLimit: { windowMs, max }` keyed on the verified caller, refused as typed `RATE_LIMITED` (HTTP 429 + `Retry-After`) at 0 downstream calls
+    - Candidate A3 -- Second write verb: owner-only `Mutation.updateReview(id: ID!, rating: Int, body: String): Review!` sent to a bundled `PATCH /reviews/:id` at 1 call, so the verified reviewer, and only they, can correct their review
+    - Candidate B1 -- `/readyz` probes every distinct REST origin, so a split estate with a dead books or reviews service reports 503 instead of "ready"
+    - Candidate B2 -- Options are fixed at `createGateway`: one validated, frozen snapshot, so mutating the caller's object cannot bring back N+1, skip validation or re-point traffic away from `/readyz`
+    - Candidate B3 -- Adding a `GatewayOptions` key stops costing 6 old test files: replace the hand count pins ("seventeen", `toHaveLength(17)`) with one derived set-equality guard
+    winner: B1
+    ship: pending (not yet decided)
   iter-119
     lenses: narrative-and-docs, new-capability
     - Candidate A1 -- The docs promise "a GET started after a write never joins a fill sent before it", but with `coalesceInFlight` on it does, so a caller's read right after its own `addReview` can miss that review
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Retry-safe writes: `addReview(..., idempotencyKey: String)`, where a retry with the same caller and key returns the first review instead of storing a duplicate
     - Candidate B3 -- `@stream` on list fields (row 96), re-measured: one SDL line makes it work at unchanged call counts, but it gives no earlier first byte on any batched shape
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED 894a2fc
   iter-118
     lenses: narrative-and-docs
     - Candidate A1 -- A write clears only the cache entries it can change: after `addReview`, SAMPLE costs 1 call / ~57 ms instead of 3 / 173 ms, and an author detail costs 0 calls instead of 2 (fresh)
@@ -851,4 +861,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-85 scouted iterations
+86 scouted iterations
