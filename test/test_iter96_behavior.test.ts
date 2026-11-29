@@ -459,7 +459,7 @@ describe('EB12: typed vocabulary + README', () => {
  * out to every in-flight call.
  */
 describe('edge signal fan-out (one listener per client)', () => {
-  const ALIASES = `{ ${Array.from({ length: 12 }, (_, i) => `a${i}: authors(first:${i + 1}){ totalCount }`).join(' ')} }`;
+  const ALIASES = `{ ${Array.from({ length: 12 }, (_, i) => `a${i}: authors(first:1, after:"${Buffer.from(`offset:${i + 1}`).toString('base64')}"){ totalCount }`).join(' ')} }`;
   const NESTED = Q;
 
   let app: FastifyInstance;

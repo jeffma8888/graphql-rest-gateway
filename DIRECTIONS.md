@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-123
+    lenses: simplification-and-deletion, performance-and-throughput
+    - Candidate A1 -- One single-flight registry: delete `DownstreamCache`'s private `fills`/`inFlight()`, and build the gateway's one `InFlightCalls` whenever `coalesceInFlight || downstreamCacheTtlMs` (row 158, re-proposed)
+    - Candidate A2 -- One positive-integer rule: `maxBatchSize` and `maxDownstreamCalls` go through `options.ts` `assertPositiveInt`; delete `server.ts`'s private `validateMaxBatchSize` and the second boot-time `validateMaxDownstreamCalls` call (row 60)
+    - Candidate A3 -- One option-key table: derive `KNOWN_KEYS` from the `OPTION_ENV` map and delete `options.ts`'s second `Record<keyof GatewayOptions, true>` table (row 130)
+    - Candidate B1 -- Route-scoped write invalidation: `addReview` clears only `/reviews/by-book` reads, so the dashboard re-read after a write costs 1 call / ~55 ms instead of 3 calls / 161 ms (row 147, re-measured)
+    - Candidate B2 -- `coalesceInFlight` on by default: a cold burst of 50 identical dashboard queries costs 3 backend calls instead of 150, with `coalesceInFlight: false` / `COALESCE_IN_FLIGHT=0` as the off-switch (fresh)
+    - Candidate B3 -- One `/authors` page per offset per request: same-offset pages of different sizes (`top: authors(first:2)` + `all: authors(first:5)`, or a 2-op batch of them) share the larger fetch, 2 calls → 1 (fresh)
+    winner: B3
+    ship: pending (not yet decided)
   iter-122
     lenses: integration-and-adoption, simplification-and-deletion
     - Candidate A1 -- `npm start` can run a split REST estate: `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` feed `restBaseUrls` and are validated like `REST_BASE_URL` (row 154, env part)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- One option-key list and one derived count guard: delete `KNOWN_KEY_SET` (row 130) and the 9 literal `17`/"seventeen" pins in 7 test files (row 156)
     - Candidate B3 -- One family→origin rule: `createGateway` resolves `restBaseUrls` once into one `RestOrigins` snapshot that both routing and `/readyz` read
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED 6292ed8
   iter-121
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- Read-your-write across requests under `coalesceInFlight`: a read sent after the caller's own `addReview` settles must not join a GET that was in flight before the write (row 151)
@@ -881,4 +891,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-88 scouted iterations
+89 scouted iterations

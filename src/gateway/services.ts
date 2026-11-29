@@ -82,6 +82,12 @@ export interface PageArgs {
   before?: string | null;
 }
 
+/** A `/authors` page fetched (or about to be) at one offset with `limit`. */
+interface SentPage {
+  limit: number;
+  page: Promise<AuthorPage>;
+}
+
 /** A page fetched for `[offset, offset + limit)`; `page.items` may exceed `limit`. */
 interface PageWindow {
   offset: number;
@@ -91,19 +97,25 @@ interface PageWindow {
 
 export class AuthorService {
   /**
-   * Request-scoped memo of `/authors` pages keyed by the exact page sent
-   * downstream (`offset:limit`, after cursor decode and clamp). By-key loaders
-   * already dedupe across a batch, but the list root calls the datasource
-   * directly, so without this N identical batched ops (or a `list`/`count`
-   * alias pair) would each re-fetch the same page. The promise is stored
-   * before it settles so concurrent ops share the in-flight call, and a
-   * rejection is kept so a failing page is called once, not retried per op.
-   * `null` when the loaders run without a cache (NAIVE): no dedupe at all.
-   * Safe only because no write path changes authors (`addReview` writes
-   * reviews only): a future author write must clear `pages`, or later ops in
-   * a batch see stale pages.
+   * Request-scoped memo of the `/authors` pages sent downstream, grouped by
+   * offset (after cursor decode and clamp). By-key loaders already dedupe
+   * across a batch, but the list root calls the datasource directly, so
+   * without this N batched ops (or a `top: authors(first:3)` + `all: authors`
+   * alias pair) would each re-fetch the head of the list. Pages asked for at
+   * one offset in the same tick collect into one fetch at the largest limit,
+   * and a later ask whose limit fits a page already sent at that offset (in
+   * flight or settled) reuses it: each caller slices its own window, so a
+   * bigger page is always safe to share. Other offsets are never sliced from
+   * it, which keeps every call a plain `offset`/`limit` page. Promises are
+   * stored before they settle and a rejection is kept, so a failing page is
+   * called once, not retried per op. `null` when the loaders run without a
+   * cache (`cache: false`, as in NAIVE): no dedupe at all. Safe only because
+   * no write path changes authors (`addReview` writes reviews only): a future
+   * author write must clear `pages`, or later ops in a batch see stale pages.
    */
-  private readonly pages: Map<string, Promise<AuthorPage>> | null;
+  private readonly pages: Map<number, SentPage[]> | null;
+  /** The page still collecting limits at each offset until its tick ends. */
+  private readonly collecting = new Map<number, SentPage>();
 
   constructor(
     private readonly ds: DataSources,
@@ -171,16 +183,35 @@ export class AuthorService {
     return { offset, limit, page };
   }
 
-  /** One downstream call per distinct (offset, limit) page per context. */
+  /** One downstream call per offset per tick, reused by any limit it covers. */
   private fetchPage(offset: number, limit: number): Promise<AuthorPage> {
     if (this.pages === null) return this.ds.author.listAuthors(offset, limit);
-    const key = `${offset}:${limit}`;
-    let page = this.pages.get(key);
-    if (page === undefined) {
-      page = this.ds.author.listAuthors(offset, limit);
-      this.pages.set(key, page);
+    const sent = this.pages.get(offset)?.find((p) => p.limit >= limit);
+    if (sent !== undefined) return sent.page;
+    const open = this.collecting.get(offset);
+    if (open !== undefined) {
+      open.limit = Math.max(open.limit, limit);
+      return open.page;
     }
-    return page;
+    return this.collect(this.pages, offset, limit).page;
+  }
+
+  /**
+   * Open a collection window at `offset`: the fetch waits one microtask, so
+   * sibling fields and batched ops resolving in the same tick can raise its
+   * limit before it is sent. It is recorded as sent at the moment it goes out,
+   * so later asks within its limit join it instead of fetching again.
+   */
+  private collect(pages: Map<number, SentPage[]>, offset: number, limit: number): SentPage {
+    const open = { limit };
+    const page = Promise.resolve().then(() => {
+      this.collecting.delete(offset);
+      pages.set(offset, [...(pages.get(offset) ?? []), entry]);
+      return this.ds.author.listAuthors(offset, entry.limit);
+    });
+    const entry: SentPage = Object.assign(open, { page });
+    this.collecting.set(offset, entry);
+    return entry;
   }
 }
 

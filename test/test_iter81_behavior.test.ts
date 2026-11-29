@@ -61,7 +61,7 @@ const EB10_SCHEMA = `{ ${A} __schema { queryType { name } } }`;
 
 const R_EB1 = { '/authors/by-ids': 1, '/books/by-author': 1, '/reviews/by-book': 1, '/authors': 1 };
 const R_EB3 = { '/books/by-ids': 1, '/reviews/by-book': 1, '/authors': 1 };
-const R_EB8 = { '/authors/by-ids': 1, '/books/by-author': 1, '/reviews/by-book': 1, '/authors': 2 };
+const R_EB8 = { '/authors/by-ids': 1, '/books/by-author': 1, '/reviews/by-book': 1, '/authors': 1 };
 const R_EB9 = { '/books/by-ids': 1, '/authors': 1, '/books/by-author': 1 };
 const R_A_ONLY = { '/authors/by-ids': 1, '/books/by-author': 1, '/reviews/by-book': 1 };
 
@@ -300,12 +300,12 @@ describe('EB7 - a count root hidden in a root fragment keeps the prefetch', () =
 });
 
 describe('EB8 - multiple list roots', () => {
-  it('two count/cursor list roots: 5 calls (/authors x2), fastest < 145 ms', async () => {
-    await expectCalls('EB8_OK', EB8_OK, undefined, 5, R_EB8);
-    expect(await resampledFastest('EB8_OK', 5, HOP_MS)).toBeLessThan(HOP_MS);
+  it('two count/cursor list roots: 4 calls (/authors x1, same offset shares the largest page), fastest < 145 ms', async () => {
+    await expectCalls('EB8_OK', EB8_OK, undefined, 4, R_EB8);
+    expect(await resampledFastest('EB8_OK', 4, HOP_MS)).toBeLessThan(HOP_MS);
   });
-  it('if either list root selects books, it refuses: 5 calls, fastest >= 145 ms', async () => {
-    await expectCalls('EB8_REFUSE', EB8_REFUSE, undefined, 5, R_EB8);
+  it('if either list root selects books, it refuses: 4 calls, fastest >= 145 ms', async () => {
+    await expectCalls('EB8_REFUSE', EB8_REFUSE, undefined, 4, R_EB8);
     expect(t('EB8_REFUSE').fastest).toBeGreaterThanOrEqual(HOP_MS);
   });
 });

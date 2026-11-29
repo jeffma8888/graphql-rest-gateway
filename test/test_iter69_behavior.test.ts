@@ -210,7 +210,7 @@ describe('EB3 - the key is the page actually sent downstream', () => {
 
 // ---------- EB4 ----------
 describe('EB4 - distinct pages still cost one call each', () => {
-  it('first:2, first:3 and first:2 after <cursor of offset 1> make 3 /authors calls', async () => {
+  it('first:2, first:3 and first:2 after <cursor of offset 1> make 2 /authors calls (same offset shares the largest page)', async () => {
     const c = asOne((await send(gw, { query: `{ authors(first:2){ edges { cursor } } }` })).body);
     const cursor = (c.data as { authors: { edges: { cursor: string }[] } }).authors.edges[0]?.cursor;
     expect(cursor).toBeTypeOf('string');
@@ -220,8 +220,8 @@ describe('EB4 - distinct pages still cost one call each', () => {
       `z: authors(first:2, after:${JSON.stringify(cursor)}){ edges { node { id } } } }`;
     const s = await send(gw, { query: q });
     expect(s.status).toBe(200);
-    expect(s.authors).toBe(3);
-    expect(s.calls).toBe(3);
+    expect(s.authors).toBe(2);
+    expect(s.calls).toBe(2);
     const r = asOne(s.body);
     expect(r.errors).toBeUndefined();
     const ids = (k: string): string[] =>
