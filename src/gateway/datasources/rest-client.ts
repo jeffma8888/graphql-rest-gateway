@@ -405,7 +405,19 @@ export class SharedCall {
  * cache, so a request that starts after a call settled always sends its own.
  */
 export class InFlightCalls {
-  private readonly calls = new Map<string, SharedCall>();
+  private calls = new Map<string, SharedCall>();
+
+  /**
+   * Stops every call now in flight from answering new joins (called when a
+   * write is sent and again when it settles). WHY the map is replaced, not
+   * emptied: a GET sent before a write may carry pre-write data, so a later
+   * read must send its own, yet the calls keep their waiters and settle as
+   * usual; their settle-time delete checks identity, so it never evicts an
+   * entry started after the reset.
+   */
+  reset(): void {
+    this.calls = new Map();
+  }
 
   /** The in-flight call for `key`, now counting one more waiter, if any. */
   join(key: string): SharedCall | undefined {
@@ -683,22 +695,34 @@ export class RestClient {
   /**
    * Sends one counted POST of `body` as JSON. WHY it shares `sendCounted`
    * with `get`: a write must be budgeted, counted, header-forwarded,
-   * hook-reported and edge-cancelled exactly like a read. WHY it never touches
-   * the in-flight registry: a POST is not idempotent, so two identical writes
-   * are two writes, and sharing one would silently drop the other.
+   * hook-reported and edge-cancelled exactly like a read. WHY it is never
+   * shared through the in-flight registry: a POST is not idempotent, so two
+   * identical writes are two writes, and sharing one would silently drop the
+   * other.
    */
   async post<T>(path: string, body: unknown, read: (body: unknown) => T): Promise<T> {
     this.checkClientPresent(path);
     this.wrote = true;
     const init: Send = { method: 'POST', body: JSON.stringify(body) };
-    // Cleared on send and again on settle, whatever the outcome: a GET that
-    // raced the write may have stored (or be about to store) pre-write data.
-    this.cache?.clear();
+    // Invalidated on send and again on settle, whatever the outcome: a GET
+    // that raced the write may have stored (or be about to store) pre-write data.
+    this.invalidateReads();
     try {
       return await this.sendCounted(path, () => joinBaseUrl(this.baseUrl, path), init, read);
     } finally {
-      this.cache?.clear();
+      this.invalidateReads();
     }
+  }
+
+  /**
+   * Clears the shared TTL cache and cuts new joins to the gateway's in-flight
+   * GETs. WHY both: with `coalesceInFlight` on, `get` joins through the
+   * gateway registry rather than the cache's own fills, so clearing the cache
+   * alone would let any later read (from any request) join a pre-write GET.
+   */
+  private invalidateReads(): void {
+    this.cache?.clear();
+    this.coalesce?.reset();
   }
 
   /**

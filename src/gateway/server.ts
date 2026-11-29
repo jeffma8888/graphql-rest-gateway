@@ -96,8 +96,11 @@ export interface GatewayOptions {
    * burst of identical dashboard queries otherwise pays the backend once per
    * request. Nothing is cached: the entry goes when the call settles. The
    * sender counts, budgets and reports the call; a joined call counts 0 in
-   * `downstreamCalls`. No effect when `loaderOptions` has `cache: false`
-   * (NAIVE included), so an uncached run shows every call it makes.
+   * `downstreamCalls`. Every write this gateway sends, whatever its outcome,
+   * cuts new joins: a GET started after it never joins one sent before it,
+   * so a client's read after its own write sees that write. No effect when
+   * `loaderOptions` has `cache: false` (NAIVE included), so an uncached run
+   * shows every call it makes.
    */
   coalesceInFlight?: boolean;
   /**

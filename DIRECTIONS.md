@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-121
+    lenses: hardening/DX, integration-and-adoption
+    - Candidate A1 -- Read-your-write across requests under `coalesceInFlight`: a read sent after the caller's own `addReview` settles must not join a GET that was in flight before the write (row 151)
+    - Candidate A2 -- `close()` aborts the downstream fetches its 5 s drain cap gives up on, so an embedder's process exits at about 5 s instead of 30 s (row 30, abort half)
+    - Candidate A3 -- Adding a `GatewayOptions` key stops editing 7 old test files: replace the literal `17` and "seventeen" pins with one derived set-equality guard
+    - Candidate B1 -- `npm start` can run a split REST estate: `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` feed the library's `restBaseUrls` (row 154, env part)
+    - Candidate B2 -- `check-backend` passes a correct split estate: each contract route is checked on its own family's origin (row 154, check-backend part)
+    - Candidate B3 -- `npm start` stops trusting forged bearer tokens: `AUTH_KEYS_FILE` builds the shipped `authenticate` seam (row 144, re-proposed)
+    winner: A1
+    ship: pending (not yet decided)
   iter-120
     lenses: new-capability, hardening/DX
     - Candidate A1 -- Serve-stale-on-error: opt-in `downstreamCacheStaleIfErrorMs` answers a GET from its last good TTL body when the REST backend is failing, instead of `data:null`
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Options are fixed at `createGateway`: one validated, frozen snapshot, so mutating the caller's object cannot bring back N+1, skip validation or re-point traffic away from `/readyz`
     - Candidate B3 -- Adding a `GatewayOptions` key stops costing 6 old test files: replace the hand count pins ("seventeen", `toHaveLength(17)`) with one derived set-equality guard
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED ed210a6
   iter-119
     lenses: narrative-and-docs, new-capability
     - Candidate A1 -- The docs promise "a GET started after a write never joins a fill sent before it", but with `coalesceInFlight` on it does, so a caller's read right after its own `addReview` can miss that review
@@ -861,4 +871,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-86 scouted iterations
+87 scouted iterations
