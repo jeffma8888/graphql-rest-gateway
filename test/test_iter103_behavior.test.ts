@@ -373,9 +373,9 @@ describe('EB10: drift guard OPTION_ENV ↔ README ↔ cli.ts', () => {
 });
 
 describe('EB11: README env table rows and library-only sentence', () => {
-  it('env table has 15 rows (10 prior + COALESCE_IN_FLIGHT + COMPRESS_MIN_BYTES + DOWNSTREAM_CACHE_TTL_MS, iter-105, + SERVER_TIMING, iter-110, + MAX_REQUEST_BYTES, iter-114), each exactly once', () => {
+  it('env table has 18 rows (10 prior + COALESCE_IN_FLIGHT + COMPRESS_MIN_BYTES + DOWNSTREAM_CACHE_TTL_MS, iter-105, + SERVER_TIMING, iter-110, + MAX_REQUEST_BYTES, iter-114, + REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}, iter-122), each exactly once', () => {
     const rows = envRows();
-    expect(rows).toHaveLength(15);
+    expect(rows).toHaveLength(18);
     expect(rows.filter((r) => r.startsWith('| `COALESCE_IN_FLIGHT` |'))).toHaveLength(1);
     expect(rows.filter((r) => r.startsWith('| `COMPRESS_MIN_BYTES` |'))).toHaveLength(1);
   });

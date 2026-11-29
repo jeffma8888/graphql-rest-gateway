@@ -2,7 +2,12 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { buildBackend } from './rest-backend/server.js';
 import { createGateway, type GatewayOptions } from './gateway/server.js';
-import { validateForwardHeaders } from './gateway/datasources/rest-client.js';
+import {
+  REST_FAMILIES,
+  validateForwardHeaders,
+  type RestBaseUrls,
+  type RestFamily,
+} from './gateway/datasources/rest-client.js';
 import { MAX_TIMEOUT_MS, assertGraphqlEndpoint, credentialsError, redactUserinfo } from './gateway/options.js';
 import { createDrainAwareListener } from './http-adapter.js';
 
@@ -60,23 +65,24 @@ function readInt(name: string, raw: string | undefined, min: 0 | 1, max?: number
  * `http://h/?`, whose parsed `search` is empty. Credentials are refused by the library's own
  * rule, and every echoed value has its userinfo redacted so no password reaches stderr.
  * Exported so `npm run check-backend` rejects exactly what `npm start` rejects, with the same message.
+ * `name` lets each per-family variable ({@link FAMILY_ENV}) share the rule under its own name.
  */
-export function readRestBaseUrl(raw: string | undefined): string | undefined {
+export function readRestBaseUrl(raw: string | undefined, name: string = 'REST_BASE_URL'): string | undefined {
   if (isUnset(raw)) return undefined;
   const shown = JSON.stringify(redactUserinfo(raw));
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
-    throw new Error(`REST_BASE_URL must be an absolute http(s) URL, got ${shown}`);
+    throw new Error(`${name} must be an absolute http(s) URL, got ${shown}`);
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`REST_BASE_URL must use http: or https:, got ${shown}`);
+    throw new Error(`${name} must use http: or https:, got ${shown}`);
   }
-  const credentials = credentialsError('REST_BASE_URL', raw, parsed);
+  const credentials = credentialsError(name, raw, parsed);
   if (credentials !== undefined) throw new Error(credentials);
   if (parsed.search !== '' || parsed.hash !== '' || /[?#]/.test(raw)) {
-    throw new Error(`REST_BASE_URL must not contain a query string or fragment, got ${shown}`);
+    throw new Error(`${name} must not contain a query string or fragment, got ${shown}`);
   }
   return raw;
 }
@@ -147,8 +153,10 @@ function readMaxRequestBytes(raw: string | undefined): number | false | undefine
 }
 
 /**
- * Which environment variable sets each `GatewayOptions` key, or `null` for a
- * library-only option (a function or an object an env string cannot express).
+ * Which environment variable sets each `GatewayOptions` key, or `null` when no
+ * single variable does: a library-only option (a function or an object an env
+ * string cannot express), or `restBaseUrls`, which is set per family via
+ * {@link FAMILY_ENV}.
  * WHY a `Record` over `keyof GatewayOptions`: a new option fails tsc until it
  * is either wired into {@link parseEnv} or deliberately declared library-only,
  * so the CLI can no longer silently lag the library.
@@ -173,10 +181,45 @@ export const OPTION_ENV: Record<keyof GatewayOptions, string | null> = {
   restBaseUrls: null,
 };
 
+/**
+ * Which environment variable sets each `restBaseUrls` family. WHY a
+ * `Record<RestFamily, …>`: a new family fails tsc until the CLI can reach it,
+ * as {@link OPTION_ENV} does for options. Without these, an operator running
+ * a split estate from `npm start` had every nested `reviews` field fail
+ * against the catalog origin while `/readyz` still reported ready.
+ */
+export const FAMILY_ENV: Readonly<Record<RestFamily, string>> = {
+  authors: 'REST_BASE_URL_AUTHORS',
+  books: 'REST_BASE_URL_BOOKS',
+  reviews: 'REST_BASE_URL_REVIEWS',
+};
+
+/**
+ * Only the families whose variable is set, so an all-unset environment passes
+ * no `restBaseUrls` key at all and boots exactly as before. Each variable is
+ * read literally (`env.REST_BASE_URL_REVIEWS`) so the README drift guard,
+ * which scans `env.<NAME>` reads, sees every one of them.
+ */
+function readRestBaseUrls(env: Env): RestBaseUrls | undefined {
+  const raw: Record<RestFamily, string | undefined> = {
+    authors: env.REST_BASE_URL_AUTHORS,
+    books: env.REST_BASE_URL_BOOKS,
+    reviews: env.REST_BASE_URL_REVIEWS,
+  };
+  const urls: { [F in RestFamily]?: string } = {};
+  for (const family of REST_FAMILIES) {
+    const url = readRestBaseUrl(raw[family], FAMILY_ENV[family]);
+    if (url !== undefined) urls[family] = url;
+  }
+  return Object.keys(urls).length === 0 ? undefined : urls;
+}
+
 interface CliConfig {
   port: number;
   /** Undefined → boot the bundled backend. */
   externalBaseUrl: string | undefined;
+  /** Set families only (in `REST_FAMILIES` order); undefined when none is set. */
+  restBaseUrls: RestBaseUrls | undefined;
   /** Only meaningful (and only validated) in bundled mode. */
   restLatencyMs: number;
   limits: Omit<GatewayOptions, 'restBaseUrl' | 'restBaseUrls' | 'loaderOptions' | 'onDownstreamCall' | 'authenticate'>;
@@ -185,6 +228,7 @@ interface CliConfig {
 /** Validates every variable up front so a bad value never leaves a half-started process. */
 function parseEnv(env: Env): CliConfig {
   const externalBaseUrl = readRestBaseUrl(env.REST_BASE_URL);
+  const restBaseUrls = readRestBaseUrls(env);
   const port = readInt('PORT', env.PORT, 0) ?? DEFAULT_PORT;
   if (port > MAX_PORT) throw new Error(`PORT must be <= ${MAX_PORT}, got ${JSON.stringify(env.PORT)}`);
   const restLatencyMs =
@@ -194,6 +238,7 @@ function parseEnv(env: Env): CliConfig {
   return {
     port,
     externalBaseUrl,
+    restBaseUrls,
     restLatencyMs,
     limits: {
       maxDepth: readInt('MAX_DEPTH', env.MAX_DEPTH, 1),
@@ -256,7 +301,11 @@ export async function startFromEnv(
     ? await bundled.listen({ port: 0, host: '127.0.0.1' })
     : (config.externalBaseUrl as string);
 
-  const gateway = createGateway({ restBaseUrl, ...config.limits });
+  const gateway = createGateway({
+    restBaseUrl,
+    ...(config.restBaseUrls === undefined ? {} : { restBaseUrls: config.restBaseUrls }),
+    ...config.limits,
+  });
   let shuttingDown = false;
   // Never `createServer(gateway.yoga)`: that bypasses gateway.fetch's 503 + in-flight drain.
   const http = createDrainAwareListener((request) => gateway.fetch(request), () => shuttingDown);
@@ -277,6 +326,10 @@ export async function startFromEnv(
       ? `REST backend (bundled): ${restBaseUrl} (latency ${config.restLatencyMs}ms/request)`
       : `REST backend (external): ${restBaseUrl}`,
   );
+  // Insertion order is REST_FAMILIES order, so the lines read authors, books, reviews.
+  for (const [family, familyUrl] of Object.entries(config.restBaseUrls ?? {})) {
+    log(`REST backend (${family}): ${familyUrl}`);
+  }
   log(`GraphQL gateway + GraphiQL: ${url}`);
 
   return {

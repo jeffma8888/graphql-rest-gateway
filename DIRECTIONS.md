@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-122
+    lenses: integration-and-adoption, simplification-and-deletion
+    - Candidate A1 -- `npm start` can run a split REST estate: `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` feed `restBaseUrls` and are validated like `REST_BASE_URL` (row 154, env part)
+    - Candidate A2 -- `check-backend` passes a correct split estate: each contract route is checked on its own family's origin, and `--json` names the origin per route (row 154, check-backend part)
+    - Candidate A3 -- The `npm start` boot log names the effective non-default options and warns on unknown gateway-prefixed env vars, so an operator can see an opt-in took effect (row 111, re-measured)
+    - Candidate B1 -- One single-flight registry: delete `DownstreamCache`'s private `fills` registry, so a write has one in-flight map to cut instead of two
+    - Candidate B2 -- One option-key list and one derived count guard: delete `KNOWN_KEY_SET` (row 130) and the 9 literal `17`/"seventeen" pins in 7 test files (row 156)
+    - Candidate B3 -- One family→origin rule: `createGateway` resolves `restBaseUrls` once into one `RestOrigins` snapshot that both routing and `/readyz` read
+    winner: A1
+    ship: pending (not yet decided)
   iter-121
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- Read-your-write across requests under `coalesceInFlight`: a read sent after the caller's own `addReview` settles must not join a GET that was in flight before the write (row 151)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- `check-backend` passes a correct split estate: each contract route is checked on its own family's origin (row 154, check-backend part)
     - Candidate B3 -- `npm start` stops trusting forged bearer tokens: `AUTH_KEYS_FILE` builds the shipped `authenticate` seam (row 144, re-proposed)
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED 135225c
   iter-120
     lenses: new-capability, hardening/DX
     - Candidate A1 -- Serve-stale-on-error: opt-in `downstreamCacheStaleIfErrorMs` answers a GET from its last good TTL body when the REST backend is failing, instead of `data:null`
@@ -871,4 +881,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-87 scouted iterations
+88 scouted iterations
