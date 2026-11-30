@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-127
+    lenses: hardening/DX, integration-and-adoption
+    - Candidate A1 -- OPERATOR pin: take test_iter111 EB3 off the wall clock by faking only `Date` (test-only, every oracle kept)
+    - Candidate A2 -- Snapshot, then validate: `createGateway` reads each option once, so an accessor cannot pass validation with one value and boot with another
+    - Candidate A3 -- Write-path input parity: `addReview` refuses unsendable `bookId`s and a blank caller at 0 calls, as reads already do (row 108, re-measured)
+    - Candidate B1 -- OPERATOR pin: take test_iter111 EB3 off the wall clock by faking only `Date` (test-only, every oracle kept)
+    - Candidate B2 -- `npm start` can turn on the shipped per-caller `rateLimit`: `RATE_LIMIT=<max>/<windowMs>` → `rateLimit`, validated fail-fast and naming the variable (row 161)
+    - Candidate B3 -- `check-backend` passes the split estate `npm start` already runs: honour `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` and check each contract route on its own family's origin (row 154, check-backend half)
+    winner: A1
+    ship: pending (not yet decided)
   iter-126
     lenses: new-capability, hardening/DX
     - Candidate A1 -- Serve-stale-on-error: opt-in `downstreamCacheStaleIfErrorMs` answers a GET from its last good TTL body when the REST backend fails, instead of `data:null`
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - B2 -- A backwards clock step can no longer lock a caller out for longer than one window: `rateLimit` clamps `retryAfterMs` to `windowMs` and treats `now < windowStart` as a window reset
     - B3 -- Every edge refusal is browser-readable: the 413 `REQUEST_TOO_LARGE` carries Yoga's CORS headers like the 429 already does, and both expose `retry-after` / their typed code to browser JS (row 140, CORS half)
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED 4b77934
   iter-125
     lenses: narrative-and-docs, new-capability
     - Candidate A1 -- The shipped `.d.ts` says `restBaseUrls` is "Library-only", but `npm start` has set it from `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` since iter-122, and the 4 headline `GatewayOptions` members have no TSDoc at all
@@ -921,4 +931,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-92 scouted iterations
+93 scouted iterations

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -18,8 +18,12 @@ import { BENCHMARK_QUERY } from '../benchmark/benchmark';
  * `onDownstreamCall` events, "Σ total" the sum of
  * `extensions.downstreamCalls.total` over the replies.
  *
- * Timing: no wall-clock bound is asserted (H2). Sleeps only order events
- * (expiry past a 200 ms TTL, a write while a 400 ms-delayed GET is pending).
+ * Timing: no wall-clock bound is asserted (H2). EB3's expiry past its 200 ms
+ * TTL is driven by a faked `Date` (`vi.useFakeTimers({ toFake: ['Date'] })` +
+ * `vi.setSystemTime`; only `Date` is faked, because the cache stamps and checks
+ * freshness with `Date.now()`), so suite load cannot move the TTL boundary.
+ * Sleeps only order in-flight events (a write while a 400 ms-delayed GET is
+ * pending).
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -230,17 +234,25 @@ describe('EB2: warm burst is free', () => {
 describe('EB3: expiry burst', () => {
   it('TTL 200: serial 3, after 300 ms a burst costs 3 (not 150), then a serial repeat costs 0', async () => {
     const data = await serialSampleData();
-    await withEnv({ downstreamCacheTtlMs: 200 }, async ({ gw, burst, measure }) => {
-      const first = await measure(() => post(gw, SAMPLE));
-      expect(first.calls).toBe(3);
-      await sleep(300);
-      const b = await burst(BURST);
-      expectAllOk(b.replies, data);
-      expect([b.calls, b.events, sumTotal(b.replies)]).toEqual([3, 3, 3]);
-      const again = await measure(() => post(gw, SAMPLE));
-      expect(again.calls).toBe(0);
-      expect(totalOf(again.value.body)).toBe(0);
-    });
+    // Only Date is faked: backend latency, sockets and the helpers' sleeps stay real.
+    const T0 = Date.UTC(2026, 0, 1);
+    try {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(T0);
+      await withEnv({ downstreamCacheTtlMs: 200 }, async ({ gw, burst, measure }) => {
+        const first = await measure(() => post(gw, SAMPLE));
+        expect(first.calls).toBe(3);
+        vi.setSystemTime(T0 + 300);
+        const b = await burst(BURST);
+        expectAllOk(b.replies, data);
+        expect([b.calls, b.events, sumTotal(b.replies)]).toEqual([3, 3, 3]);
+        const again = await measure(() => post(gw, SAMPLE));
+        expect(again.calls).toBe(0);
+        expect(totalOf(again.value.body)).toBe(0);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
