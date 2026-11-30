@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-124
+    lenses: performance-and-throughput, narrative-and-docs
+    - Candidate A1 -- Route-scoped write invalidation: after `addReview`, SAMPLE costs 1 call / ~57 ms instead of 3 calls / 166 ms (row 147, re-measured)
+    - Candidate A2 -- TTL cache answers subset by-key reads from a cached batched body: a detail or shorter page after the dashboard costs 1 call instead of 3 (114 → ~55 ms; 170 → ~55 ms) (row 132, re-measured)
+    - Candidate A3 -- Stale-while-revalidate for the TTL cache: the read right after expiry costs ~1 ms instead of 163 ms, with ONE background refresh per key (row 134, re-measured)
+    - Candidate B1 -- "The nested sample query costs 351", but no shipped query costs 351: name the one sample and pin every README sample figure to a live run (row 29, re-measured)
+    - Candidate B2 -- README §9 "Design decisions" records 1 of 17 options: write down the cross-request and split-estate decisions of iters 100-123, with a guard that every opt-in option has a §9 entry (row 121, re-scoped)
+    - Candidate B3 -- The shipped `.d.ts` explains the newest options but not the headline API: 27 of 52 public exports and members have no TSDoc, including `createGateway`, `restBaseUrl`, `maxDepth`, `maxComplexity`, `close` and `NAIVE` (row 148, re-measured)
+    winner: A1
+    ship: pending (not yet decided)
   iter-123
     lenses: simplification-and-deletion, performance-and-throughput
     - Candidate A1 -- One single-flight registry: delete `DownstreamCache`'s private `fills`/`inFlight()`, and build the gateway's one `InFlightCalls` whenever `coalesceInFlight || downstreamCacheTtlMs` (row 158, re-proposed)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- `coalesceInFlight` on by default: a cold burst of 50 identical dashboard queries costs 3 backend calls instead of 150, with `coalesceInFlight: false` / `COALESCE_IN_FLIGHT=0` as the off-switch (fresh)
     - Candidate B3 -- One `/authors` page per offset per request: same-offset pages of different sizes (`top: authors(first:2)` + `all: authors(first:5)`, or a 2-op batch of them) share the larger fetch, 2 calls → 1 (fresh)
     winner: B3
-    ship: pending (not yet decided)
+    ship: PUSHED 2697f78
   iter-122
     lenses: integration-and-adoption, simplification-and-deletion
     - Candidate A1 -- `npm start` can run a split REST estate: `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` feed `restBaseUrls` and are validated like `REST_BASE_URL` (row 154, env part)
@@ -891,4 +901,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-89 scouted iterations
+90 scouted iterations

@@ -1,5 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { ContractMismatch } from './contract.js';
+import { WRITE_INVALIDATES } from './writes.js';
 
 /**
  * Thin HTTP client for the downstream REST service.
@@ -446,6 +447,12 @@ const MAX_CACHED_BODIES = 1000;
 interface CachedBody extends SharedBody {
   /** `Date.now()` after which the entry is stale and never served. */
   expires: number;
+  /**
+   * The route template the body was read from (`/reviews/by-book`). WHY kept:
+   * a scoped write clears by route, and the key's URL carries the base path
+   * prefix and origin, which must never change what a write clears.
+   */
+  route: string;
 }
 
 /**
@@ -456,7 +463,8 @@ interface CachedBody extends SharedBody {
  * parsed value: every hit is parsed and contract-read afresh, so no two
  * requests ever share (and could mutate) one object. WHY a hard entry cap,
  * oldest first: distinct keys (per-tenant headers, cursors) must not grow the
- * process without bound. Failures are never stored, and every write clears it.
+ * process without bound. Failures are never stored. A declared write clears the
+ * GET routes it can change (`WRITE_INVALIDATES`); any other write clears it all.
  */
 export class DownstreamCache {
   private readonly entries = new Map<string, CachedBody>();
@@ -486,9 +494,10 @@ export class DownstreamCache {
    * A one-shot store for `key`, taken when the GET is sent and called only
    * once its body has passed the contract read. WHY it captures the
    * generation: a GET in flight across a write may carry pre-write data, so
-   * if any clear happened meanwhile the body is not stored.
+   * if any clear happened meanwhile the body is not stored. `route` is
+   * recorded so a scoped clear can find the entry.
    */
-  filler(key: string): (body: SharedBody) => void {
+  filler(key: string, route: string): (body: SharedBody) => void {
     const generation = this.generation;
     return (body) => {
       if (generation !== this.generation) return;
@@ -498,7 +507,7 @@ export class DownstreamCache {
         const oldest = this.entries.keys().next();
         if (!oldest.done) this.entries.delete(oldest.value);
       }
-      this.entries.set(key, { status: body.status, text: body.text, expires: Date.now() + this.ttlMs });
+      this.entries.set(key, { status: body.status, text: body.text, expires: Date.now() + this.ttlMs, route });
     };
   }
 
@@ -507,11 +516,23 @@ export class DownstreamCache {
     return this.fills;
   }
 
-  /** Drops every entry and in-flight fill: called when any write is sent and again when it settles. */
-  clear(): void {
+  /**
+   * Drops the entries read from `routes` (every entry when `routes` is
+   * undefined) and every in-flight fill: called when a write is sent and again
+   * when it settles. WHY the generation bump and the new `fills` stay global
+   * even when scoped: a fill does not know yet which entries a write changed
+   * downstream, so dropping all of them is the conservative guard.
+   */
+  clear(routes?: readonly string[]): void {
     this.generation += 1;
-    this.entries.clear();
     this.fills = new InFlightCalls();
+    if (routes === undefined) {
+      this.entries.clear();
+      return;
+    }
+    for (const [key, entry] of this.entries) {
+      if (routes.includes(entry.route)) this.entries.delete(key);
+    }
   }
 }
 
@@ -686,7 +707,7 @@ export class RestClient {
     if (hit) return readBody(path, hit.status, hit.text, reader);
     const joined = registry.join(key);
     if (joined) return this.wait(joined, path, joined.result.then((body) => readBody(path, body.status, body.text, reader)));
-    const fill = this.cache?.filler(key);
+    const fill = this.cache?.filler(key, path);
     this.checkBudget();
     this.track(path);
     return this.sendShared(registry, key, url, path, reader, fill);
@@ -706,22 +727,25 @@ export class RestClient {
     const init: Send = { method: 'POST', body: JSON.stringify(body) };
     // Invalidated on send and again on settle, whatever the outcome: a GET
     // that raced the write may have stored (or be about to store) pre-write data.
-    this.invalidateReads();
+    this.invalidateReads(path);
     try {
       return await this.sendCounted(path, () => joinBaseUrl(this.baseUrl, path), init, read);
     } finally {
-      this.invalidateReads();
+      this.invalidateReads(path);
     }
   }
 
   /**
-   * Clears the shared TTL cache and cuts new joins to the gateway's in-flight
-   * GETs. WHY both: with `coalesceInFlight` on, `get` joins through the
-   * gateway registry rather than the cache's own fills, so clearing the cache
-   * alone would let any later read (from any request) join a pre-write GET.
+   * Clears the cached bodies the write to `route` can change (all of them for
+   * an undeclared route, see `WRITE_INVALIDATES`) and cuts new joins to the
+   * gateway's in-flight GETs. WHY both: with `coalesceInFlight` on, `get`
+   * joins through the gateway registry rather than the cache's own fills, so
+   * clearing the cache alone would let any later read (from any request) join
+   * a pre-write GET. WHY the registry reset stays global: like the cache's
+   * fills, an in-flight GET's route is not worth the risk of a stale join.
    */
-  private invalidateReads(): void {
-    this.cache?.clear();
+  private invalidateReads(route: string): void {
+    this.cache?.clear(Object.hasOwn(WRITE_INVALIDATES, route) ? WRITE_INVALIDATES[route] : undefined);
     this.coalesce?.reset();
   }
 

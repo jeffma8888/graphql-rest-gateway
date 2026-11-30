@@ -111,7 +111,8 @@ export interface GatewayOptions {
    * waterfall on every repeat read. The trade-off is staleness: a change made
    * on the backend by anyone but this gateway shows up only once the TTL
    * expires. Only contract-valid 2xx bodies are kept, at most 1000 entries
-   * (oldest evicted first), and every write this gateway sends clears it. A
+   * (oldest evicted first). A sent `addReview` (`POST /reviews`) clears only
+   * the cached `/reviews/by-book` bodies; any other write clears it all. A
    * hit counts 0 in `downstreamCalls`, uses no `maxDownstreamCalls` unit and
    * fires no `onDownstreamCall`. Never used by `/readyz`, nor when
    * `loaderOptions` has `cache: false` (NAIVE included), so an uncached run

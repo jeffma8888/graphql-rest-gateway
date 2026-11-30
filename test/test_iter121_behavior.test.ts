@@ -186,13 +186,14 @@ describe('iter121 EB1+EB4: coalesceInFlight only, successful write', () => {
 
 // ---------------------------------------------------------------- EB2/EB4
 describe('iter121 EB2+EB4: both opt-ins, successful write', () => {
-  it('coalesceInFlight + downstreamCacheTtlMs: by-book 2, C lists N, total 2; held A still resolves', async () => {
+  it('coalesceInFlight + downstreamCacheTtlMs: by-book 2, C lists N, total 1; held A still resolves', async () => {
     const { a, c, n, byBook } = await readAfterOwnWrite({ coalesceInFlight: true, downstreamCacheTtlMs: 60_000 }, true);
     expect(byBook).toBe(2);
     expect(c.status).toBe(200);
     expect(c.body.errors).toBeUndefined();
     expect(reviewIds(c.body)).toContain(n);
-    expect(totalOf(c.body)).toBe(2);
+    // iter124 re-pin 2 -> 1: addReview clears only /reviews/by-book bodies, so A's cached /books/by-ids stays warm.
+    expect(totalOf(c.body)).toBe(1);
     expect(a.status).toBe(200);
     expect(a.body.errors).toBeUndefined();
     expect(Array.isArray(a.body.data?.book?.reviews)).toBe(true);
@@ -201,17 +202,18 @@ describe('iter121 EB2+EB4: both opt-ins, successful write', () => {
 
 // ---------------------------------------------------------------- EB3
 describe('iter121 EB3: controls unchanged', () => {
-  for (const [label, opts] of [
-    ['no options', {}],
-    ['downstreamCacheTtlMs only', { downstreamCacheTtlMs: 60_000 }],
+  // iter124 re-pin 2 -> 1 under the TTL cache: addReview clears only /reviews/by-book bodies.
+  for (const [label, opts, cost] of [
+    ['no options', {}, 2],
+    ['downstreamCacheTtlMs only', { downstreamCacheTtlMs: 60_000 }, 1],
   ] as const) {
-    it(`${label}: C lists N and costs 2`, async () => {
+    it(`${label}: C lists N and costs ${cost}`, async () => {
       const { c, n, byBook } = await readAfterOwnWrite(opts, false);
       expect(byBook).toBe(2);
       expect(c.status).toBe(200);
       expect(c.body.errors).toBeUndefined();
       expect(reviewIds(c.body)).toContain(n);
-      expect(totalOf(c.body)).toBe(2);
+      expect(totalOf(c.body)).toBe(cost);
     });
   }
 });
