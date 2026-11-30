@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-126
+    lenses: new-capability, hardening/DX
+    - Candidate A1 -- Serve-stale-on-error: opt-in `downstreamCacheStaleIfErrorMs` answers a GET from its last good TTL body when the REST backend fails, instead of `data:null`
+    - Candidate A2 -- Second write verb: owner-only `Mutation.updateReview(id: ID!, rating: Int, body: String): Review!` sent to a bundled `PATCH /reviews/:id` at 1 call
+    - Candidate A3 -- `Query.viewer`: the verified caller can ask who the gateway thinks it is (`id`, `scopes`) at 0 downstream calls, `null` when anonymous
+    - B1 -- Options are fixed at `createGateway`: mutating the caller's `loaderOptions` / `restBaseUrls` object afterwards can no longer bring back N+1 or re-point traffic
+    - B2 -- A backwards clock step can no longer lock a caller out for longer than one window: `rateLimit` clamps `retryAfterMs` to `windowMs` and treats `now < windowStart` as a window reset
+    - B3 -- Every edge refusal is browser-readable: the 413 `REQUEST_TOO_LARGE` carries Yoga's CORS headers like the 429 already does, and both expose `retry-after` / their typed code to browser JS (row 140, CORS half)
+    winner: B1
+    ship: pending (not yet decided)
   iter-125
     lenses: narrative-and-docs, new-capability
     - Candidate A1 -- The shipped `.d.ts` says `restBaseUrls` is "Library-only", but `npm start` has set it from `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` since iter-122, and the 4 headline `GatewayOptions` members have no TSDoc at all
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Retry-safe writes: `addReview(..., idempotencyKey: String)` replays the stored review to the same verified caller at 0 downstream calls instead of storing a duplicate (row 153)
     - Candidate B3 -- Automatic persisted queries: opt-in `persistedQueries` lets clients send a 64-hex sha256 instead of the query text, so a CDN-cacheable GET is 164 chars instead of 710 (row 137)
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED c23f2d4
   iter-124
     lenses: performance-and-throughput, narrative-and-docs
     - Candidate A1 -- Route-scoped write invalidation: after `addReview`, SAMPLE costs 1 call / ~57 ms instead of 3 calls / 166 ms (row 147, re-measured)
@@ -911,4 +921,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-91 scouted iterations
+92 scouted iterations

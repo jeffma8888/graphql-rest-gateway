@@ -34,6 +34,10 @@ import { serverTimingPlugin, type DownstreamTotals } from './server-timing.js';
 import { DEFAULT_MAX_REQUEST_BYTES, admitRequestBody, requestTooLarge } from './request-size.js';
 import { RateLimiter, rateLimitPlugin, type RateLimitOptions } from './rate-limit.js';
 
+/**
+ * Options for `createGateway`. Read once by `createGateway`; changing this
+ * object afterwards has no effect on that gateway.
+ */
 export interface GatewayOptions {
   restBaseUrl: string;
   maxDepth?: number;
@@ -536,11 +540,40 @@ function withBadUserInputCode(error: GraphQLError): GraphQLError {
   });
 }
 
+/** The options read on every request (and by `/readyz`), as fixed at boot. */
+type RequestOptions = Pick<
+  GatewayOptions,
+  'restBaseUrl' | 'restBaseUrls' | 'loaderOptions' | 'downstreamTimeoutMs' | 'maxDownstreamCalls' | 'onDownstreamCall'
+>;
+
+/**
+ * Copies the per-request options once, after validation. WHY: they used to be
+ * read from the caller's live object on every request, so a later
+ * `opts.loaderOptions.batch = false` brought N+1 back unvalidated, and a
+ * re-pointed origin was routed to while `/readyz` kept probing the boot one.
+ * `restBaseUrls` keeps OWN enumerable keys only, the keys validation checked,
+ * so routing and `/readyz` can never disagree over an inherited key. Shallow
+ * copies, never freezes: the caller's objects stay theirs.
+ */
+function snapshotRequestOptions(opts: GatewayOptions): RequestOptions {
+  const { restBaseUrls, loaderOptions } = opts;
+  return {
+    restBaseUrl: opts.restBaseUrl,
+    restBaseUrls: restBaseUrls === undefined ? undefined : { ...restBaseUrls },
+    loaderOptions: loaderOptions === undefined ? undefined : { batch: loaderOptions.batch, cache: loaderOptions.cache },
+    downstreamTimeoutMs: opts.downstreamTimeoutMs,
+    maxDownstreamCalls: opts.maxDownstreamCalls,
+    onDownstreamCall: opts.onDownstreamCall,
+  };
+}
+
 export function createGateway(opts: GatewayOptions): GatewayServer {
   validateGatewayOptions(opts);
   validateMaxDownstreamCalls(opts.maxDownstreamCalls);
   const forwardHeaders = validateForwardHeaders(opts.forwardHeaders);
   validateMaxBatchSize(opts.maxBatchSize);
+  // Every per-request read below goes through `fixed`, never the live `opts`.
+  const fixed = snapshotRequestOptions(opts);
   const maxDepth = opts.maxDepth ?? 10;
   const maxComplexity = opts.maxComplexity ?? 1000;
   const compressMinBytes = opts.compressMinBytes ?? 1024;
@@ -575,15 +608,15 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
     let context = contexts.get(request);
     if (!context) {
       context = createContext({
-        restBaseUrl: opts.restBaseUrl,
-        restBaseUrls: opts.restBaseUrls,
+        restBaseUrl: fixed.restBaseUrl,
+        restBaseUrls: fixed.restBaseUrls,
         authorization: request.headers.get('authorization'),
         auth: edgeAuths.get(request) ?? (authenticate ? verifyAuth(authenticate, request) : undefined),
-        loaderOptions: opts.loaderOptions,
-        downstreamTimeoutMs: opts.downstreamTimeoutMs,
-        maxDownstreamCalls: opts.maxDownstreamCalls,
+        loaderOptions: fixed.loaderOptions,
+        downstreamTimeoutMs: fixed.downstreamTimeoutMs,
+        maxDownstreamCalls: fixed.maxDownstreamCalls,
         downstreamHeaders: pickHeaders(request.headers, forwardHeaders),
-        onDownstreamCall: opts.onDownstreamCall,
+        onDownstreamCall: fixed.onDownstreamCall,
         // `/readyz` builds its own client without one: a prober leaving must
         // not cancel the check other probers share.
         signal: request.signal,
@@ -617,7 +650,7 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
         },
       },
       healthzPlugin(),
-      readyzPlugin(readinessPlan(opts.restBaseUrl, opts.restBaseUrls), opts.downstreamTimeoutMs),
+      readyzPlugin(readinessPlan(fixed.restBaseUrl, fixed.restBaseUrls), fixed.downstreamTimeoutMs),
       ...(limiter === undefined
         ? []
         : [
