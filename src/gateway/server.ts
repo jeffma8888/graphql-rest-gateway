@@ -2,7 +2,7 @@ import type { RequestListener } from 'node:http';
 import { createYoga, isAsyncIterable, type YogaServerInstance, type Plugin } from 'graphql-yoga';
 import { getOperationAST, validate, GraphQLError, type DocumentNode, type ExecutionResult } from 'graphql';
 import { schema } from './schema.js';
-import { createContext, verifyAuth, type Authenticate, type GatewayContext } from './context.js';
+import { createContext, parseAuth, verifyAuth, type AuthContext, type Authenticate, type GatewayContext } from './context.js';
 import {
   RestClient,
   InFlightCalls,
@@ -32,6 +32,7 @@ import { deferAcceptPlugin } from './defer.js';
 import { compressionPlugin } from './compression.js';
 import { serverTimingPlugin, type DownstreamTotals } from './server-timing.js';
 import { DEFAULT_MAX_REQUEST_BYTES, admitRequestBody, requestTooLarge } from './request-size.js';
+import { RateLimiter, rateLimitPlugin, type RateLimitOptions } from './rate-limit.js';
 
 export interface GatewayOptions {
   restBaseUrl: string;
@@ -146,7 +147,8 @@ export interface GatewayOptions {
   /**
    * Library-only edge verifier, called synchronously at most once per GraphQL
    * edge HTTP request (a batch shares one call; a request refused at parse or
-   * validation never calls it) with that `Request`, in place
+   * validation never calls it, unless `rateLimit` is set, which calls it
+   * exactly once per request, before parse) with that `Request`, in place
    * of the stub `Bearer user:<id>:<scopes>` parser. Its `AuthContext` drives
    * the shipped `UNAUTHENTICATED`, `@requiresScope` and `pii` gates; `null`
    * means anonymous. It FAILS CLOSED: a throw (its message never reaches a
@@ -170,6 +172,23 @@ export interface GatewayOptions {
    * failing family in the order `authors`, `books`, `reviews`.
    */
   restBaseUrls?: RestBaseUrls;
+  /**
+   * Library-only, opt-in (default unset = no limit): a fixed window of at most
+   * `max` GraphQL edge HTTP requests per caller per `windowMs` ms. WHY:
+   * `maxDownstreamCalls` and `maxBatchSize` cap one request, but nothing else
+   * stops one caller turning a request flood into backend load. The caller is
+   * the verified `userId` (`authenticate`, else the stub bearer parser); every
+   * anonymous caller shares ONE bucket. With only the stub parser the key is
+   * client-chosen, so the limit is advisory; set `authenticate` to enforce it. One request = 1 unit whatever its
+   * outcome or op count (a batch, or a parse/validation refusal, is 1 unit).
+   * Over the limit: HTTP 429 `RATE_LIMITED` with `retry-after` (seconds,
+   * rounded up) and `extensions.retryAfterMs`, before parse, at 0 downstream
+   * calls; a 429-refused request spends no unit. `/healthz`, `/readyz`, a 413 and
+   * a draining 503 never count. At most 1000 callers are tracked (oldest
+   * window evicted first), per gateway and per process: N replicas allow
+   * N × `max`. Both fields are positive integers, `windowMs` <= 2147483647.
+   */
+  rateLimit?: RateLimitOptions;
 }
 
 type YogaInstance = YogaServerInstance<Record<string, never>, GatewayContext>;
@@ -528,6 +547,13 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
   const maxRequestBytes = opts.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
   // Captured once: clearing the caller's field later must not fail open back to the stub parser.
   const authenticate = opts.authenticate;
+  // The edge identity rule, shared by the limiter and the context so both see the same caller.
+  const resolveAuth = (request: Request): AuthContext =>
+    authenticate ? verifyAuth(authenticate, request) : parseAuth(request.headers.get('authorization'));
+  // WHY a per-handling memo: the limiter resolves the caller before parse, and
+  // the context must reuse that result so the verifier still runs once per request.
+  const edgeAuths = new WeakMap<Request, AuthContext>();
+  const limiter = opts.rateLimit === undefined ? undefined : new RateLimiter({ ...opts.rateLimit });
   // One registry per gateway, never module-global: two gateways never share a call.
   const inFlightCalls = opts.coalesceInFlight === true ? new InFlightCalls() : undefined;
   const downstreamCache =
@@ -552,7 +578,7 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
         restBaseUrl: opts.restBaseUrl,
         restBaseUrls: opts.restBaseUrls,
         authorization: request.headers.get('authorization'),
-        auth: authenticate ? verifyAuth(authenticate, request) : undefined,
+        auth: edgeAuths.get(request) ?? (authenticate ? verifyAuth(authenticate, request) : undefined),
         loaderOptions: opts.loaderOptions,
         downstreamTimeoutMs: opts.downstreamTimeoutMs,
         maxDownstreamCalls: opts.maxDownstreamCalls,
@@ -587,10 +613,20 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
         // inherit the previous call's loaders, counter or budget.
         onRequest({ request }) {
           contexts.delete(request);
+          edgeAuths.delete(request);
         },
       },
       healthzPlugin(),
       readyzPlugin(readinessPlan(opts.restBaseUrl, opts.restBaseUrls), opts.downstreamTimeoutMs),
+      ...(limiter === undefined
+        ? []
+        : [
+            rateLimitPlugin(limiter, (request) => {
+              const auth = resolveAuth(request);
+              edgeAuths.set(request, auth);
+              return auth;
+            }),
+          ]),
       securityPlugin(maxDepth, maxComplexity),
       deferAcceptPlugin(),
       queryComplexityPlugin(maxComplexity, 5),

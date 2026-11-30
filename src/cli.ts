@@ -179,6 +179,7 @@ export const OPTION_ENV: Record<keyof GatewayOptions, string | null> = {
   maxRequestBytes: 'MAX_REQUEST_BYTES',
   authenticate: null,
   restBaseUrls: null,
+  rateLimit: null,
 };
 
 /**

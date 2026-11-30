@@ -470,21 +470,21 @@ function section(heading: string): string {
 }
 
 describe('EB10: the README documents it', () => {
-  it('the GatewayOptions table has a graphqlEndpoint row (string, default /graphql) and exactly 17 keys', () => {
+  it('the GatewayOptions table has a graphqlEndpoint row (string, default /graphql) and exactly 18 keys', () => {
     const opts = section('**`GatewayOptions`**').split('**`BackendOptions`**')[0] ?? '';
     const rows = opts.split('\n').filter((l) => /^\| `[A-Za-z]+` \|/.test(l));
-    expect(rows).toHaveLength(17);
+    expect(rows).toHaveLength(18);
     const row = rows.find((l) => l.startsWith('| `graphqlEndpoint` |')) ?? '';
     const cells = row.split('|').map((c) => c.trim());
     expect(cells[2]).toBe('`string`');
     expect(cells[3]).toBe('`/graphql`');
   });
 
-  it('test_iter72 KNOWN lists graphqlEndpoint and its title says "seventeen" (compressMinBytes, iter-99; coalesceInFlight, iter-100; downstreamCacheTtlMs, iter-105; serverTiming, iter-110; maxRequestBytes, iter-114; authenticate, iter-115; restBaseUrls, iter-119)', () => {
+  it('test_iter72 KNOWN lists graphqlEndpoint and its title says "eighteen" (compressMinBytes, iter-99; coalesceInFlight, iter-100; downstreamCacheTtlMs, iter-105; serverTiming, iter-110; maxRequestBytes, iter-114; authenticate, iter-115; restBaseUrls, iter-119; rateLimit, iter-125)', () => {
     const t72 = readFileSync(resolve(root, 'test/test_iter72_behavior.test.ts'), 'utf8');
     const known = /const KNOWN = \[([\s\S]*?)\]/.exec(t72)?.[1] ?? '';
     expect(known).toContain("'graphqlEndpoint'");
-    expect(t72).toMatch(/\bseventeen\b/);
+    expect(t72).toMatch(/\beighteen\b/);
     expect(t72).not.toMatch(/\b(nine|ten|eleven|twelve|thirteen|fourteen|fifteen)\b/);
   });
 

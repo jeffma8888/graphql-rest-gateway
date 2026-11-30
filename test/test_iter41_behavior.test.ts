@@ -68,7 +68,7 @@ describe('EB1 — README GatewayOptions table completeness', () => {
       .split('\n')
       .filter((line) => line.startsWith('|') && !line.includes('---'));
     const dataRows = tableRows.slice(1);
-    expect(dataRows.length).toBe(17); // 9th row: onDownstreamCall (iter-77), 10th: graphqlEndpoint (iter-98), 11th: compressMinBytes (iter-99), 12th: coalesceInFlight (iter-100), 13th: downstreamCacheTtlMs (iter-105), 14th: serverTiming (iter-110), 15th: maxRequestBytes (iter-114), 16th: authenticate (iter-115), 17th: restBaseUrls (iter-119)
+    expect(dataRows.length).toBe(18); // 9th row: onDownstreamCall (iter-77), 10th: graphqlEndpoint (iter-98), 11th: compressMinBytes (iter-99), 12th: coalesceInFlight (iter-100), 13th: downstreamCacheTtlMs (iter-105), 14th: serverTiming (iter-110), 15th: maxRequestBytes (iter-114), 16th: authenticate (iter-115), 17th: restBaseUrls (iter-119), 18th: rateLimit (iter-125)
   });
 });
 

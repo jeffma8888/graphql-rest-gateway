@@ -307,6 +307,7 @@ const EXPECTED_MAP: Record<keyof GatewayOptions, string | null> = {
   maxRequestBytes: 'MAX_REQUEST_BYTES',
   authenticate: null,
   restBaseUrls: null,
+  rateLimit: null,
 };
 
 describe('EB9: OPTION_ENV is exported and typed Record<keyof GatewayOptions, string | null>', () => {
@@ -315,14 +316,14 @@ describe('EB9: OPTION_ENV is exported and typed Record<keyof GatewayOptions, str
     const typed: Record<keyof GatewayOptions, string | null> = OPTION_ENV;
     expect(typed).toBe(OPTION_ENV);
   });
-  it('maps the 13 env-reachable options to their variables and nulls exactly loaderOptions / onDownstreamCall / authenticate / restBaseUrls', () => {
+  it('maps the 13 env-reachable options to their variables and nulls exactly loaderOptions / onDownstreamCall / authenticate / restBaseUrls / rateLimit (iter-125)', () => {
     expect({ ...OPTION_ENV }).toEqual(EXPECTED_MAP);
     expect(Object.keys(OPTION_ENV).sort()).toEqual(Object.keys(EXPECTED_MAP).sort());
     const nulls = Object.entries(OPTION_ENV)
       .filter(([, v]) => v === null)
       .map(([k]) => k)
       .sort();
-    expect(nulls).toEqual(['authenticate', 'loaderOptions', 'onDownstreamCall', 'restBaseUrls']);
+    expect(nulls).toEqual(['authenticate', 'loaderOptions', 'onDownstreamCall', 'rateLimit', 'restBaseUrls']);
   });
 });
 
@@ -402,8 +403,8 @@ describe('EB11: README env table rows and library-only sentence', () => {
     expect(sentence).toBeDefined();
     expect(sentence).toMatch(/library-only/);
   });
-  it('the GatewayOptions options table keeps exactly 17 data rows', () => {
-    expect(optionRows()).toHaveLength(17);
+  it('the GatewayOptions options table keeps exactly 18 data rows (rateLimit, iter-125)', () => {
+    expect(optionRows()).toHaveLength(18);
   });
 });
 

@@ -495,8 +495,8 @@ describe('EB12: library-only + docs', () => {
     expect(r).toMatch(/`\/readyz` probes every distinct origin/);
   });
 
-  it('the GatewayOptions table has exactly 17 rows', () => {
-    expect(tableAfter('**`GatewayOptions`**')).toHaveLength(17);
+  it('the GatewayOptions table has exactly 18 rows (rateLimit, iter-125)', () => {
+    expect(tableAfter('**`GatewayOptions`**')).toHaveLength(18);
   });
 
   it('README §8 lists this file', () => {

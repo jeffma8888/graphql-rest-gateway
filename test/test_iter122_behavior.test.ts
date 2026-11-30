@@ -353,9 +353,9 @@ describe('EB9: exported FAMILY_ENV; OPTION_ENV unchanged', () => {
     for (const n of Object.values(VARS)) expect(CLI_SRC).toMatch(new RegExp(`\\benv\\.${n}\\b`));
   });
 
-  it('OPTION_ENV keeps 17 entries, restBaseUrls null, no family variable among its values', () => {
+  it('OPTION_ENV keeps 18 entries (rateLimit, iter-125), restBaseUrls null, no family variable among its values', () => {
     const keys = Object.keys(mod.OPTION_ENV);
-    expect(keys).toHaveLength(17);
+    expect(keys).toHaveLength(18);
     expect(mod.OPTION_ENV.restBaseUrls).toBeNull();
     const values = Object.values(mod.OPTION_ENV);
     for (const n of Object.values(VARS)) expect(values).not.toContain(n);

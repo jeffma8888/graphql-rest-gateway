@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-125
+    lenses: narrative-and-docs, new-capability
+    - Candidate A1 -- The shipped `.d.ts` says `restBaseUrls` is "Library-only", but `npm start` has set it from `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` since iter-122, and the 4 headline `GatewayOptions` members have no TSDoc at all
+    - Candidate A2 -- README §9 "Design decisions" has not recorded a decision since iter-114: 1 of 17 options appears there, and iter-124's route-scoped invalidation has no rationale anywhere a reader would look (row 121, re-scoped)
+    - Candidate A3 -- Two false figures that old tests pin as literals: coverage "~84/86/89 %" (live 96.43/97.96/97.43 %) and §7's "nested sample costs 351" (live 501 / 356) (rows 29 + 116, re-measured)
+    - Candidate B1 -- Per-caller edge rate limit: opt-in `rateLimit: { windowMs, max }` keyed on the verified caller refuses the excess with a typed `RATE_LIMITED` (HTTP 429 + `Retry-After`) at 0 downstream calls
+    - Candidate B2 -- Retry-safe writes: `addReview(..., idempotencyKey: String)` replays the stored review to the same verified caller at 0 downstream calls instead of storing a duplicate (row 153)
+    - Candidate B3 -- Automatic persisted queries: opt-in `persistedQueries` lets clients send a 64-hex sha256 instead of the query text, so a CDN-cacheable GET is 164 chars instead of 710 (row 137)
+    winner: B1
+    ship: pending (not yet decided)
   iter-124
     lenses: performance-and-throughput, narrative-and-docs
     - Candidate A1 -- Route-scoped write invalidation: after `addReview`, SAMPLE costs 1 call / ~57 ms instead of 3 calls / 166 ms (row 147, re-measured)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- README §9 "Design decisions" records 1 of 17 options: write down the cross-request and split-estate decisions of iters 100-123, with a guard that every opt-in option has a §9 entry (row 121, re-scoped)
     - Candidate B3 -- The shipped `.d.ts` explains the newest options but not the headline API: 27 of 52 public exports and members have no TSDoc, including `createGateway`, `restBaseUrl`, `maxDepth`, `maxComplexity`, `close` and `NAIVE` (row 148, re-measured)
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED 56e0f11
   iter-123
     lenses: simplification-and-deletion, performance-and-throughput
     - Candidate A1 -- One single-flight registry: delete `DownstreamCache`'s private `fills`/`inFlight()`, and build the gateway's one `InFlightCalls` whenever `coalesceInFlight || downstreamCacheTtlMs` (row 158, re-proposed)
@@ -901,4 +911,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-90 scouted iterations
+91 scouted iterations

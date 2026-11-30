@@ -37,6 +37,7 @@ const KNOWN_KEY_SET: Record<keyof GatewayOptions, true> = {
   maxRequestBytes: true,
   authenticate: true,
   restBaseUrls: true,
+  rateLimit: true,
 };
 const KNOWN_KEYS: readonly string[] = Object.keys(KNOWN_KEY_SET);
 
@@ -274,6 +275,35 @@ function assertMaxRequestBytes(value: unknown): void {
   }
 }
 
+/** The `rateLimit` fields; an unknown one (`burst`) throws, so a typo cannot silently change the limit. */
+const RATE_LIMIT_KEYS: readonly string[] = ['windowMs', 'max'];
+
+/**
+ * A plain `{ windowMs, max }` with both fields required. WHY `TypeError` for
+ * `null`/`'10/1000'`/`[]`/`true`: each looks like a plausible shorthand that
+ * would otherwise switch the limit off (or on) by accident. `windowMs` is
+ * capped at {@link MAX_TIMEOUT_MS} like the other ms options.
+ */
+function assertRateLimit(value: unknown): void {
+  if (value === undefined) return;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TypeError(`rateLimit must be an object { windowMs, max }, got ${describe(value)}`);
+  }
+  const fields = value as Record<string, unknown>;
+  const unknown = Object.keys(fields).find((key) => !RATE_LIMIT_KEYS.includes(key));
+  if (unknown !== undefined) {
+    throw new TypeError(`rateLimit.${unknown} is not a rateLimit field (allowed: ${RATE_LIMIT_KEYS.join(', ')})`);
+  }
+  assertRequiredPositiveInt('rateLimit.windowMs', fields.windowMs, MAX_TIMEOUT_MS);
+  assertRequiredPositiveInt('rateLimit.max', fields.max);
+}
+
+/** {@link assertPositiveInt}, but a missing value is an error too: there is no default to fall back on. */
+function assertRequiredPositiveInt(key: string, value: unknown, max?: number): void {
+  if (value === undefined) throw new RangeError(`${key} is required (a positive integer)`);
+  assertPositiveInt(key, value, max);
+}
+
 /** WHY strictly boolean: `'false'` or `1` from a JSON or env-derived config would silently opt in. */
 function assertBoolean(key: string, value: unknown): void {
   if (value === undefined || typeof value === 'boolean') return;
@@ -298,4 +328,5 @@ export function validateGatewayOptions(opts: unknown): asserts opts is GatewayOp
   assertBoolean('serverTiming', opts.serverTiming);
   assertMaxRequestBytes(opts.maxRequestBytes);
   assertFunction('authenticate', opts.authenticate);
+  assertRateLimit(opts.rateLimit);
 }
