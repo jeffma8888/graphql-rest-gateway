@@ -337,7 +337,7 @@ describe('EB10: a fill in flight across a write is never stored', () => {
     const R = '{ book(id: "a1-b1") { id reviews { id } } }';
     be.hold('/reviews/by-book');
     const A = q(gw, R);
-    await until(() => be.parked() === 1, 'by-book parked');
+    await until(() => be.parked() === 1 && be.log.includes('GET /books/by-ids'), 'by-book parked and /books/by-ids sent');
     const id = await write(gw, be);
     be.release();
     await A;
@@ -413,7 +413,7 @@ describe('EB12: other modes unchanged (controls)', () => {
     const R = '{ book(id: "a1-b1") { id reviews { id } } }';
     be.hold('/reviews/by-book');
     const A = q(gw, R);
-    await until(() => be.parked() === 1, 'A by-book parked');
+    await until(() => be.parked() === 1 && be.log.includes('GET /books/by-ids'), 'A by-book parked and /books/by-ids sent');
     const id = await write(gw, be);
     const byBookBefore = be.log.filter((l) => l === BY_BOOK).length;
     const B = q(gw, R);

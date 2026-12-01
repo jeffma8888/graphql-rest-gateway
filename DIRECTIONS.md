@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-128
+    lenses: integration-and-adoption, simplification-and-deletion
+    - Candidate A1 -- OPERATOR HOTFIX pin: test_iter124 EB10 waits for BOTH of A's GETs before the write (test-only; every oracle kept)
+    - Candidate A2 -- `check-backend` checks the split estate `npm start` already runs: honour `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}`, check each contract route on its family's origin, and name that origin in `--json` (row 154, check-backend half)
+    - Candidate A3 -- `npm start` can turn on the shipped per-caller `rateLimit`: `RATE_LIMIT=<max>/<windowMs>` → `rateLimit`, fail-fast and naming the variable (row 161)
+    - Candidate B1 -- OPERATOR HOTFIX pin: test_iter124 EB10 waits for BOTH of A's GETs before the write (test-only; every oracle kept)
+    - Candidate B2 -- One positive-integer rule: `maxBatchSize`/`maxDownstreamCalls` go through options.ts `assertPositiveInt`; delete server.ts's private `validateMaxBatchSize` and `createGateway`'s second `validateMaxDownstreamCalls` call (row 60, re-measured)
+    - Candidate B3 -- Thirteen internal `export`s that nothing outside their module imports go back to module-private
+    winner: A1
+    ship: pending (not yet decided)
   iter-127
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- OPERATOR pin: take test_iter111 EB3 off the wall clock by faking only `Date` (test-only, every oracle kept)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- `npm start` can turn on the shipped per-caller `rateLimit`: `RATE_LIMIT=<max>/<windowMs>` → `rateLimit`, validated fail-fast and naming the variable (row 161)
     - Candidate B3 -- `check-backend` passes the split estate `npm start` already runs: honour `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` and check each contract route on its own family's origin (row 154, check-backend half)
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED cae978a
   iter-126
     lenses: new-capability, hardening/DX
     - Candidate A1 -- Serve-stale-on-error: opt-in `downstreamCacheStaleIfErrorMs` answers a GET from its last good TTL body when the REST backend fails, instead of `data:null`
@@ -931,4 +941,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-93 scouted iterations
+94 scouted iterations
