@@ -8,7 +8,7 @@ import {
   readRows,
   type AuthorPage,
 } from './contract.js';
-import type { RestClient } from './rest-client.js';
+import type { ByKeyRoute, RestClient } from './rest-client.js';
 import { ReviewWriteDataSource } from './writes.js';
 
 export type { AuthorPage } from './contract.js';
@@ -20,6 +20,22 @@ export type { AuthorPage } from './contract.js';
  * 2xx body is checked against the shared contract (`./contract`) before it is
  * returned, so a contract-breaking backend fails as `DOWNSTREAM_BAD_RESPONSE`.
  */
+
+/**
+ * The by-key read routes: route → its id-list query param and the row field
+ * that carries each id back. WHY declared here: this module owns the read
+ * URL shapes, and the shared TTL cache reads this table to answer a by-key
+ * GET whose ids all sit in a fresh cached body of the same route (filtered to
+ * those ids, 0 calls). A route missing here (the paged author list, every
+ * write) only ever takes an exact-URL hit, so forgetting an entry costs calls,
+ * never correctness.
+ */
+export const BY_KEY_ROUTES: Readonly<Record<string, ByKeyRoute>> = {
+  '/authors/by-ids': { param: 'ids', field: 'id' },
+  '/books/by-ids': { param: 'ids', field: 'id' },
+  '/books/by-author': { param: 'authorIds', field: 'authorId' },
+  '/reviews/by-book': { param: 'bookIds', field: 'bookId' },
+};
 
 const authorPage = (body: unknown): AuthorPage => readAuthorPage(body, describeKind);
 const authorRows = (body: unknown): AuthorRow[] => readRows<AuthorRow>(body, AUTHOR_FIELDS, describeKind);

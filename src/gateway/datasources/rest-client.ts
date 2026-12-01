@@ -1,5 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { ContractMismatch } from './contract.js';
+import { BY_KEY_ROUTES } from './index.js';
 import { WRITE_INVALIDATES } from './writes.js';
 
 /**
@@ -444,6 +445,23 @@ export class InFlightCalls {
 /** Most entries a {@link DownstreamCache} holds; the oldest is evicted past it. */
 const MAX_CACHED_BODIES = 1000;
 
+/** A by-key route's id-list query param and the row field carrying each id (`BY_KEY_ROUTES`). */
+export interface ByKeyRoute {
+  readonly param: string;
+  readonly field: string;
+}
+
+/**
+ * A by-key GET seen by the TTL cache: its coalescing key with the id list left
+ * out (so method, origin, base path, route and forwarded headers must all
+ * match), the ids it sent, and the row field that carries them.
+ */
+export interface KeyedRead {
+  scope: string;
+  ids: readonly string[];
+  field: string;
+}
+
 interface CachedBody extends SharedBody {
   /** `Date.now()` after which the entry is stale and never served. */
   expires: number;
@@ -453,13 +471,37 @@ interface CachedBody extends SharedBody {
    * prefix and origin, which must never change what a write clears.
    */
   route: string;
+  /** Set for a by-key route: the scope and the SENT ids, so a subset read can be answered. */
+  keyed?: { scope: string; ids: ReadonlySet<string> };
+}
+
+/**
+ * `text` (a contract-checked row array) cut to the rows whose `field` is in
+ * `ids`, in body order (this equals the backend's own answer for the subset
+ * only because loaders send sorted ids, row 145). WHY the sent ids and not
+ * the returned rows decide a hit: an id the backend had no row for is then
+ * answered as "no row" too.
+ * Returns undefined for a body that is not an array, so it is never served.
+ */
+function filterRows(text: string, field: string, ids: ReadonlySet<string>): string | undefined {
+  const rows: unknown = JSON.parse(text);
+  if (!Array.isArray(rows)) return undefined;
+  return JSON.stringify(
+    rows.filter((row: unknown) => {
+      const id: unknown = typeof row === 'object' && row !== null ? (row as Record<string, unknown>)[field] : undefined;
+      return typeof id === 'string' && ids.has(id);
+    }),
+  );
 }
 
 /**
  * Per-gateway shared TTL cache of settled downstream GET bodies
  * (`downstreamCacheTtlMs`). WHY the coalescing key: an entry may only answer a
  * request that would have sent byte-for-byte the same GET, so one caller's
- * forwarded credential never answers another's. WHY the raw text and not the
+ * forwarded credential never answers another's. The one widening: a by-key
+ * GET (`BY_KEY_ROUTES`) whose ids are all among a fresh entry's sent ids, the
+ * rest of its key equal, is answered from that body filtered to its ids
+ * (`covering`). WHY the raw text and not the
  * parsed value: every hit is parsed and contract-read afresh, so no two
  * requests ever share (and could mutate) one object. WHY a hard entry cap,
  * oldest first: distinct keys (per-tenant headers, cursors) must not grow the
@@ -491,14 +533,38 @@ export class DownstreamCache {
   }
 
   /**
+   * A fresh by-key body of the same scope whose sent ids include every id of
+   * `read`, filtered to those ids; a stale covering entry met on the way is dropped.
+   * WHY a scan and not an index: the map is capped at MAX_CACHED_BODIES and
+   * this runs only on an exact-key miss of a by-key route, so a linear pass
+   * stays far below one downstream round trip.
+   */
+  covering(read: KeyedRead): SharedBody | undefined {
+    const now = Date.now();
+    for (const [key, entry] of this.entries) {
+      const keyed = entry.keyed;
+      if (keyed?.scope !== read.scope || !read.ids.every((id) => keyed.ids.has(id))) continue;
+      if (now > entry.expires) {
+        this.entries.delete(key);
+        continue;
+      }
+      const text = filterRows(entry.text, read.field, new Set(read.ids));
+      if (text !== undefined) return { status: entry.status, text };
+    }
+    return undefined;
+  }
+
+  /**
    * A one-shot store for `key`, taken when the GET is sent and called only
    * once its body has passed the contract read. WHY it captures the
    * generation: a GET in flight across a write may carry pre-write data, so
    * if any clear happened meanwhile the body is not stored. `route` is
-   * recorded so a scoped clear can find the entry.
+   * recorded so a scoped clear can find the entry, and `keyed` (a by-key GET)
+   * so a later subset read can be answered from it.
    */
-  filler(key: string, route: string): (body: SharedBody) => void {
+  filler(key: string, route: string, keyed?: KeyedRead): (body: SharedBody) => void {
     const generation = this.generation;
+    const subset = keyed && { scope: keyed.scope, ids: new Set(keyed.ids) };
     return (body) => {
       if (generation !== this.generation) return;
       // Re-inserted, so a refreshed key moves to the young end of the eviction order.
@@ -507,7 +573,7 @@ export class DownstreamCache {
         const oldest = this.entries.keys().next();
         if (!oldest.done) this.entries.delete(oldest.value);
       }
-      this.entries.set(key, { status: body.status, text: body.text, expires: Date.now() + this.ttlMs, route });
+      this.entries.set(key, { status: body.status, text: body.text, expires: Date.now() + this.ttlMs, route, keyed: subset });
     };
   }
 
@@ -702,12 +768,14 @@ export class RestClient {
     }
     const url = this.buildUrl(path, params);
     const key = this.coalesceKey(url);
-    // A hit or a join sends nothing, so it is neither budget-checked, counted nor reported.
-    const hit = this.cache?.get(key);
+    const keyed = this.cache && this.keyedRead(path, params);
+    // A hit (exact, or a subset of a cached by-key body) or a join sends
+    // nothing, so it is neither budget-checked, counted nor reported.
+    const hit = this.cache?.get(key) ?? (keyed && this.cache?.covering(keyed));
     if (hit) return readBody(path, hit.status, hit.text, reader);
     const joined = registry.join(key);
     if (joined) return this.wait(joined, path, joined.result.then((body) => readBody(path, body.status, body.text, reader)));
-    const fill = this.cache?.filler(key, path);
+    const fill = this.cache?.filler(key, path, keyed);
     this.checkBudget();
     this.track(path);
     return this.sendShared(registry, key, url, path, reader, fill);
@@ -785,6 +853,19 @@ export class RestClient {
       }
     }
     return url;
+  }
+
+  /**
+   * The {@link KeyedRead} of a GET to a `BY_KEY_ROUTES` route sent with an id
+   * list, else undefined (any other route, or the param given as a plain
+   * string), so only declared by-key reads ever take a subset answer.
+   */
+  private keyedRead(path: string, params: QueryParams | undefined): KeyedRead | undefined {
+    const route = Object.hasOwn(BY_KEY_ROUTES, path) ? BY_KEY_ROUTES[path] : undefined;
+    const ids = route && params?.[route.param];
+    if (!route || !Array.isArray(ids)) return undefined;
+    const scope = this.coalesceKey(this.buildUrl(path, { ...params, [route.param]: undefined }));
+    return { scope, ids, field: route.field };
   }
 
   /**

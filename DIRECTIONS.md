@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-129
+    lenses: simplification-and-deletion, performance-and-throughput
+    - Candidate A1 -- One admission rule: fold `depthLimit` into the cost rule, delete `security/depth-limit.ts`, and delete the validation→execute cache handshake, whose fast path is never taken (rows 59 + the iter-87 A2 "dead cache", re-measured)
+    - Candidate A2 -- One positive-integer rule: `maxBatchSize`/`maxDownstreamCalls` use options.ts `assertPositiveInt`; delete server.ts `validateMaxBatchSize` and `createGateway`'s second `validateMaxDownstreamCalls` call (row 60, re-measured at cbefeb8)
+    - Candidate A3 -- One codegen-drift guard: delete the 3 duplicate "re-run graphql-codegen, compare byte-for-byte" tests (test_iter71, iter78, iter83) and keep test_iter62's (row 115, re-measured)
+    - Candidate B1 -- Quality gate on `pool: 'threads'`: one vitest config key cuts module-collect worker time ~40 % and full-suite wall ~36-44 s → ~31 s, with 0 test edits (row 99's topic, new mechanism)
+    - Candidate B2 -- Per-key slices of batched by-key bodies (row 132, re-measured at cbefeb8): an author detail view after the dashboard costs 1 call / ~55 ms instead of 3 calls / 110 ms
+    - Candidate B3 -- Stale-while-revalidate (row 134, re-measured at cbefeb8): opt-in `downstreamCacheStaleMs` makes the first SAMPLE after TTL expiry ~1 ms instead of 161 ms, still 3 calls per window
+    winner: B2
+    ship: pending (not yet decided)
   iter-128
     lenses: integration-and-adoption, simplification-and-deletion
     - Candidate A1 -- OPERATOR HOTFIX pin: test_iter124 EB10 waits for BOTH of A's GETs before the write (test-only; every oracle kept)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- One positive-integer rule: `maxBatchSize`/`maxDownstreamCalls` go through options.ts `assertPositiveInt`; delete server.ts's private `validateMaxBatchSize` and `createGateway`'s second `validateMaxDownstreamCalls` call (row 60, re-measured)
     - Candidate B3 -- Thirteen internal `export`s that nothing outside their module imports go back to module-private
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED cbefeb8
   iter-127
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- OPERATOR pin: take test_iter111 EB3 off the wall clock by faking only `Date` (test-only, every oracle kept)
@@ -941,4 +951,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-94 scouted iterations
+95 scouted iterations
