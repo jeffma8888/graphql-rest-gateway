@@ -189,3 +189,4 @@ Backend engineers migrating REST estates to a graph who need batching, paginatio
 | 167 | test_iter76 hops counted structurally (in-flight waves, 50 ms hold, min of 3); `<145 ms` sites → exact 2/3, `>=` kept; test-only (OPERATOR 2026-12-01 pin, iter-131 scout A0/B0) | done | 131 |
 | 168 | test_iter78/81 hops counted structurally (reply-aware, 50 ms hold, min of 3); `<` sites → exact 1/2, `>=` kept + exact 3; test-only (OPERATOR 2026-12-01b pin, iter-132 scout A0/B0) | done | 132 |
 | 169 | `DOWNSTREAM_ERROR` message uses the canonical `STATUS_CODES` reason phrase, never the backend's `statusText` (topology leak; iter-132 scout B1) | planned | — |
+| 170 | Downstream 3xx never followed (`redirect: 'manual'`): every 3xx is `DOWNSTREAM_ERROR` + `extensions.status`, 0 calls to the `Location` origin, so forwarded headers and write bodies stay put; `/readyz` 503, check-backend FAIL (iter-133 scout A1) | done | 133 |

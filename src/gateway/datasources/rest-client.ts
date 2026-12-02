@@ -984,10 +984,20 @@ export class RestClient {
   /**
    * Method, headers and body for `fetch`. A JSON body's `content-type` is set
    * last so an allowlisted edge `content-type` can never mislabel it.
+   * WHY `redirect: 'manual'`: fetch follows 3xx by default, which would send
+   * forwarded credential headers and a write body to whatever host `Location`
+   * names and serve its bytes as contract data. Manual mode hands back the
+   * 3xx itself (`ok === false`), so it fails as `DOWNSTREAM_ERROR` and the
+   * configured base URL stays the only host the gateway talks to.
    */
   private request(init: Send): RequestInit {
-    if (init.body === undefined) return { method: init.method, headers: this.headers };
-    return { method: init.method, headers: { ...this.headers, 'content-type': 'application/json' }, body: init.body };
+    if (init.body === undefined) return { method: init.method, headers: this.headers, redirect: 'manual' };
+    return {
+      method: init.method,
+      headers: { ...this.headers, 'content-type': 'application/json' },
+      body: init.body,
+      redirect: 'manual',
+    };
   }
 
   /** Zeros the call counters and {@link settledMs} together. */

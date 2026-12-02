@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-133
+    lenses: hardening/DX, integration-and-adoption
+    - Candidate A1 -- The gateway silently follows a REST backend's 3xx to any origin: forwarded headers, the review write body and a foreign body all cross. Send `redirect: 'manual'` and turn every 3xx into a typed `DOWNSTREAM_ERROR`
+    - Candidate A2 -- `DOWNSTREAM_ERROR` stops echoing the backend's HTTP reason phrase; build the message from `STATUS_CODES[status]` (PRODUCT row 169)
+    - Candidate A3 -- Retire the last hop-class wall-clock upper bounds: test_iter58 (3), test_iter63 (5) and test_iter70 (3) `toBeLessThan(<ms>)` sites move onto one shared reply-aware hop counter, plus a shrink-only ratchet
+    - Candidate B1 -- `npm start` consults the shipped `onDownstreamCall` hook: `LOG_DOWNSTREAM_CALLS=json` writes one JSON line per downstream call to stderr (row 84)
+    - Candidate B2 -- TypeScript consumers can import the SDL contract types: `graphql-rest-gateway/types` subpath exports the codegen output (row 114)
+    - Candidate B3 -- `--help`/`-h` on both bins prints every environment variable and exit code, generated from `OPTION_ENV` + `FAMILY_ENV`, and exits 0 without booting (row 124)
+    winner: A1
+    ship: pending (not yet decided)
   iter-132
     lenses: new-capability, hardening/DX
     - Candidate A0 -- OPERATOR PIN 2026-12-01b: take test_iter78 (3 sites) and test_iter81 (6 + `ONE_HOP_MS`) off wall-clock `toBeLessThan` with iter-131's counting backend
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B1 -- `DOWNSTREAM_ERROR` echoes the backend's HTTP reason phrase verbatim to every GraphQL client; send the canonical phrase for the status instead
     - Candidate B2 -- Finish the hop de-flake class: move test_iter58/63/70's 11 `toBeLessThan(<ms>)` sites onto a shared counting-backend helper, with a ratchet guard on new wall-clock upper bounds
     winner: A0
-    ship: pending (not yet decided)
+    ship: PUSHED 86600ce
   iter-131
     lenses: narrative-and-docs, new-capability
     - Candidate A0 -- OPERATOR PIN: count test_iter76's hops by structure instead of `< 145 ms`, then `git am` the row-165 patch unchanged
@@ -981,4 +991,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-98 scouted iterations
+99 scouted iterations
