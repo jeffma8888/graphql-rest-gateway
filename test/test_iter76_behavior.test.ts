@@ -12,9 +12,14 @@ import { createGateway, buildBackend, NAIVE } from '../src/lib';
  * Black-box: bundled backend in-process on port 0, gateway driven through
  * createGateway(...).fetch. Call counts come from the backend's /__stats
  * counter (total + byRoute) and are cross-checked against
- * extensions.downstreamCalls.total. Hops: fastest of 5 runs (after 1 warm-up)
- * on a latencyMs:50 backend; "2 hops" < 145 ms, "3 hops" >= 145 ms.
- * All hop shapes are measured concurrently in beforeAll to keep the file fast.
+ * extensions.downstreamCalls.total.
+ * Hops are structural counts, not times: each shape gets its own counting
+ * backend that holds every call 50 ms, and a hop is a call that starts while
+ * no other call is in flight. The hop number is the minimum of 3 runs after
+ * 1 warm-up, asserted exactly (2 or 3). The 3-hop shapes also keep
+ * `>= 145 ms` as a second, load-safe check: the fastest of 5 runs on a
+ * latencyMs:50 backend. All shapes are measured concurrently in beforeAll,
+ * each on an isolated counter, to keep the file fast.
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -31,6 +36,10 @@ type GqlResult = {
 };
 
 const HOP_MS = 145;
+/** how long the counting backend holds each call before its handler runs */
+const HOLD_MS = 50;
+/** counted runs per shape; the hop number is their minimum */
+const HOP_RUNS = 3;
 
 const A = 'author(id:"a1"){ name books { title reviews { rating } } }';
 const B = 'book(id:"a1-b1"){ title reviews { rating } author { name books { title } } }';
@@ -104,8 +113,9 @@ async function measured(
 /**
  * Fastest of 5 timed sequential requests after 1 untimed warm-up. WHY the minimum:
  * the bundled backend sleeps latencyMs inside every handler, so a k-hop path can
- * never beat k x latencyMs (a hop regression still fails), while host CPU
- * contention only ever adds time (a loaded host cannot turn it red).
+ * never beat k x latencyMs, and host CPU contention only ever adds time. The
+ * minimum therefore protects LOWER bounds (`>= HOP_MS`) only; an upper bound
+ * still reds under sustained load, which is why 2 hops are counted, not timed.
  */
 async function fastestMs(g: Gateway, query: string, variables?: Record<string, unknown>): Promise<number> {
   await gql(g, query, variables); // warm-up
@@ -116,6 +126,45 @@ async function fastestMs(g: Gateway, query: string, variables?: Record<string, u
     samples.push(performance.now() - t0);
   }
   return Math.min(...samples);
+}
+
+/**
+ * A fresh bundled backend whose onRequest hook counts hops. The hold ends (and
+ * `inflight` drops) BEFORE the handler replies, so a real later hop, which can
+ * only start after some reply, always starts at in-flight 0 and is counted:
+ * real hops never merge. Load can only ADD a spurious hop (a sibling call
+ * arriving after the hold window), so the minimum over runs is sound.
+ */
+async function countingBackend(): Promise<{ app: FastifyInstance; base: string; take: () => number }> {
+  const backend = buildBackend({ latencyMs: 0 }).app;
+  let inflight = 0;
+  let hops = 0;
+  backend.addHook('onRequest', async (req) => {
+    if (req.url.startsWith('/__')) return;
+    if (inflight === 0) hops++;
+    inflight++;
+    await new Promise((r) => setTimeout(r, HOLD_MS));
+    inflight--;
+  });
+  const url = await backend.listen({ port: 0, host: '127.0.0.1' });
+  const take = (): number => {
+    const n = hops;
+    hops = 0;
+    return n;
+  };
+  return { app: backend, base: url, take };
+}
+
+/** Minimum hop count of HOP_RUNS sequential requests after 1 uncounted warm-up. */
+async function minHops(g: Gateway, take: () => number, query: string, variables?: Record<string, unknown>): Promise<number> {
+  await gql(g, query, variables); // warm-up
+  take();
+  const counts: number[] = [];
+  for (let i = 0; i < HOP_RUNS; i++) {
+    await gql(g, query, variables);
+    counts.push(take());
+  }
+  return Math.min(...counts);
 }
 
 type HopKey = string;
@@ -141,6 +190,10 @@ const hopShapes: Array<[HopKey, 'batched' | 'naive', string, Record<string, unkn
   ['EB9_NAIVE', 'naive', EB1_Q, undefined],
 ];
 const hops = new Map<HopKey, number>();
+/** shapes that must be 3 hops also keep the wall-clock lower bound */
+const SLOW_KEYS: readonly HopKey[] = ['EB7_HIDDEN', 'EB8_SKIP_F', 'EB9_LIST', 'EB9_SCHEMA', 'EB9_NAIVE'];
+const slowMs = new Map<HopKey, number>();
+const counters: FastifyInstance[] = [];
 
 let app: FastifyInstance;
 let base: string;
@@ -159,29 +212,48 @@ beforeAll(async () => {
   const slowNaive = createGateway({ restBaseUrl: slowBase, loaderOptions: NAIVE });
   await Promise.all(
     hopShapes.map(async ([key, kind, q, v]) => {
-      hops.set(key, await fastestMs(kind === 'naive' ? slowNaive : slow, q, v));
+      const c = await countingBackend();
+      counters.push(c.app);
+      const g = createGateway({ restBaseUrl: c.base, ...(kind === 'naive' ? { loaderOptions: NAIVE } : {}) });
+      hops.set(key, await minHops(g, c.take, q, v));
     }),
+  );
+  await Promise.all(
+    hopShapes
+      .filter(([key]) => SLOW_KEYS.includes(key))
+      .map(async ([key, kind, q, v]) => {
+        slowMs.set(key, await fastestMs(kind === 'naive' ? slowNaive : slow, q, v));
+      }),
   );
 }, 30_000);
 
 afterAll(async () => {
   await app.close();
   await slowApp.close();
+  await Promise.all(counters.map((c) => c.close()));
 });
 
+/** structural hop number of a shape (min of HOP_RUNS counted runs) */
 function hop(key: HopKey): number {
-  const ms = hops.get(key);
-  expect(ms, `no hop sample for ${key}`).toBeTypeOf('number');
-  return ms!;
+  const n = hops.get(key);
+  expect(n, `no hop count for ${key}`).toBeTypeOf('number');
+  return n!;
+}
+
+/** fastest wall-clock time of a 3-hop shape on the latencyMs:50 backend */
+function ms(key: HopKey): number {
+  const t = slowMs.get(key);
+  expect(t, `no timing sample for ${key}`).toBeTypeOf('number');
+  return t!;
 }
 
 describe('control - the inline { A } spelling is 2 hops and 3 calls', () => {
-  it('inline A: 3 calls one per route, < 145 ms', async () => {
+  it('inline A: 3 calls one per route, 2 hops', async () => {
     const { body, stats } = await measured(gw, INLINE_A);
     expect(body.errors).toBeUndefined();
     expect(stats.total).toBe(3);
     expect(stats.byRoute).toEqual(R_A);
-    expect(hop('INLINE_A')).toBeLessThan(HOP_MS);
+    expect(hop('INLINE_A')).toBe(2);
   });
 });
 
@@ -191,7 +263,7 @@ describe('EB1 - named root fragment prefetches like the inline spelling', () => 
     expect(body.errors).toBeUndefined();
     expect(stats.total).toBe(3);
     expect(stats.byRoute).toEqual(R_A);
-    expect(hop('EB1_Q')).toBeLessThan(HOP_MS);
+    expect(hop('EB1_Q')).toBe(2);
     const inline = await gql(gw, INLINE_A);
     expect(body.data).toEqual(inline.data);
     const author = body.data?.author as { name: string; books: Array<{ reviews: unknown[] }> };
@@ -209,7 +281,7 @@ describe('EB2 - inline root fragment, with and without a type condition', () => 
       expect(body.errors).toBeUndefined();
       expect(stats.total).toBe(3);
       expect(stats.byRoute).toEqual(R_A);
-      expect(hop(key)).toBeLessThan(HOP_MS);
+      expect(hop(key)).toBe(2);
       const eb1 = await gql(gw, EB1_Q);
       expect(body.data).toEqual(eb1.data);
     });
@@ -226,7 +298,7 @@ describe('EB3 - root __typename is ignored by the gate', () => {
       expect(body.errors).toBeUndefined();
       expect(stats.total).toBe(3);
       expect(stats.byRoute).toEqual(R_A);
-      expect(hop(key)).toBeLessThan(HOP_MS);
+      expect(hop(key)).toBe(2);
       expect(body.data?.__typename).toBe('Query');
       const { __typename: _t, ...rest } = body.data!;
       const inline = await gql(gw, INLINE_A);
@@ -241,7 +313,7 @@ describe('EB4 - nested named root fragments', () => {
     expect(body.errors).toBeUndefined();
     expect(stats.total).toBe(3);
     expect(stats.byRoute).toEqual(R_A);
-    expect(hop('EB4_NESTED')).toBeLessThan(HOP_MS);
+    expect(hop('EB4_NESTED')).toBe(2);
     const eb1 = await gql(gw, EB1_Q);
     expect(body.data).toEqual(eb1.data);
   });
@@ -253,7 +325,7 @@ describe('EB5 - Book roots and the iter-70 Book.author lookahead through a root 
     expect(body.errors).toBeUndefined();
     expect(stats.total).toBe(4);
     expect(stats.byRoute).toEqual(R_B);
-    expect(hop('EB5_B')).toBeLessThan(HOP_MS);
+    expect(hop('EB5_B')).toBe(2);
     const inline = await gql(gw, INLINE_B);
     expect(body.data).toEqual(inline.data);
   });
@@ -266,7 +338,7 @@ describe('EB5 - Book roots and the iter-70 Book.author lookahead through a root 
       expect(body.errors).toBeUndefined();
       expect(stats.total).toBe(3);
       expect(stats.byRoute).toEqual(R_BAB);
-      expect(hop(key)).toBeLessThan(HOP_MS);
+      expect(hop(key)).toBe(2);
     });
   }
 });
@@ -277,7 +349,7 @@ describe('EB6 - multi-root through a fragment', () => {
     expect(body.errors).toBeUndefined();
     expect(stats.total).toBe(3);
     expect(stats.byRoute).toEqual(R_A);
-    expect(hop('EB6_MULTI')).toBeLessThan(HOP_MS);
+    expect(hop('EB6_MULTI')).toBe(2);
     const x = body.data?.x as { books: Array<{ title: string }> };
     expect(x.books.length).toBeGreaterThan(0);
     expect(body.data?.author).toEqual((await gql(gw, INLINE_A)).data?.author);
@@ -290,7 +362,8 @@ describe('EB7 - a list root hidden in a root fragment still refuses', () => {
     expect(body.errors).toBeUndefined();
     expect(stats.total).toBe(4);
     expect(stats.byRoute).toEqual(R_LIST);
-    expect(hop('EB7_HIDDEN')).toBeGreaterThanOrEqual(HOP_MS);
+    expect(hop('EB7_HIDDEN')).toBe(3);
+    expect(ms('EB7_HIDDEN')).toBeGreaterThanOrEqual(HOP_MS);
   });
   // iter-81 re-pin: a count-only list root never reaches books/reviews, so it keeps the prefetch (2 hops).
   it('A ... on Query { authors{ totalCount } }: 4 calls, 2 hops (iter-81)', async () => {
@@ -298,7 +371,7 @@ describe('EB7 - a list root hidden in a root fragment still refuses', () => {
     expect(body.errors).toBeUndefined();
     expect(stats.total).toBe(4);
     expect(Object.keys(stats.byRoute).sort()).toEqual(['/authors', '/authors/by-ids', '/books/by-author', '/reviews/by-book']);
-    expect(hop('EB7_INLINE_COUNT')).toBeLessThan(HOP_MS);
+    expect(hop('EB7_INLINE_COUNT')).toBe(2);
   });
   it('iter-58 EB8 query { ...R } keeps its 4 calls', async () => {
     const { body, stats } = await measured(gw, ITER58_EB8);
@@ -315,7 +388,7 @@ describe('EB8 - @skip/@include decide it the way graphql-js does', () => {
     expect(stats.total).toBe(3);
     expect(stats.byRoute).toEqual(R_A);
     expect(body.data?.authors).toBeUndefined();
-    expect(hop('EB8_SKIP_T')).toBeLessThan(HOP_MS);
+    expect(hop('EB8_SKIP_T')).toBe(2);
   });
   it('...L @skip(if: false): 4 calls (EB7 routes), 3 hops', async () => {
     const { body, stats } = await measured(gw, EB8_SKIP, { s: false });
@@ -323,14 +396,15 @@ describe('EB8 - @skip/@include decide it the way graphql-js does', () => {
     expect(stats.total).toBe(4);
     expect(stats.byRoute).toEqual(R_LIST);
     expect(body.data?.authors).toBeDefined();
-    expect(hop('EB8_SKIP_F')).toBeGreaterThanOrEqual(HOP_MS);
+    expect(hop('EB8_SKIP_F')).toBe(3);
+    expect(ms('EB8_SKIP_F')).toBeGreaterThanOrEqual(HOP_MS);
   });
   it('authors @include(if: false) inside an inline root fragment: 3 calls, 2 hops', async () => {
     const { body, stats } = await measured(gw, EB8_INCLUDE, { s: false });
     expect(body.errors).toBeUndefined();
     expect(stats.total).toBe(3);
     expect(stats.byRoute).toEqual(R_A);
-    expect(hop('EB8_INCLUDE_F')).toBeLessThan(HOP_MS);
+    expect(hop('EB8_INCLUDE_F')).toBe(2);
   });
 });
 
@@ -340,7 +414,8 @@ describe('EB9 - unchanged refusals', () => {
     expect(body.errors).toBeUndefined();
     expect(stats.total).toBe(4);
     expect(stats.byRoute).toEqual(R_LIST);
-    expect(hop('EB9_LIST')).toBeGreaterThanOrEqual(HOP_MS);
+    expect(hop('EB9_LIST')).toBe(3);
+    expect(ms('EB9_LIST')).toBeGreaterThanOrEqual(HOP_MS);
   });
   it('{ __schema A }: 3 calls, 3 hops (introspection roots other than __typename refuse)', async () => {
     const { body, stats } = await measured(gw, EB9_SCHEMA);
@@ -348,7 +423,8 @@ describe('EB9 - unchanged refusals', () => {
     expect(stats.total).toBe(3);
     expect(stats.byRoute).toEqual(R_A);
     expect((body.data?.__schema as { queryType: { name: string } }).queryType.name).toBe('Query');
-    expect(hop('EB9_SCHEMA')).toBeGreaterThanOrEqual(HOP_MS);
+    expect(hop('EB9_SCHEMA')).toBe(3);
+    expect(ms('EB9_SCHEMA')).toBeGreaterThanOrEqual(HOP_MS);
   });
   it('NAIVE: query { ...Q } makes the same 5 calls as inline { A } under NAIVE, 3 hops', async () => {
     const inline = await measured(naive, INLINE_A);
@@ -358,7 +434,8 @@ describe('EB9 - unchanged refusals', () => {
     expect(frag.stats.total).toBe(5);
     expect(frag.stats.byRoute).toEqual(inline.stats.byRoute);
     expect(frag.body.data).toEqual(inline.body.data);
-    expect(hop('EB9_NAIVE')).toBeGreaterThanOrEqual(HOP_MS);
+    expect(hop('EB9_NAIVE')).toBe(3);
+    expect(ms('EB9_NAIVE')).toBeGreaterThanOrEqual(HOP_MS);
   });
 });
 

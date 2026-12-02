@@ -1,6 +1,26 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-131
+    lenses: narrative-and-docs, new-capability
+    - Candidate A0 -- OPERATOR PIN: count test_iter76's hops by structure instead of `< 145 ms`, then `git am` the row-165 patch unchanged
+    - Candidate A1 -- README §8 and 6 hop-test docstrings say a loaded host "cannot turn it red"; iter 130 shows it can
+    - Candidate A2 -- README coverage line claims ~84/86/89 %; pin it to a vitest `coverage.thresholds` floor (re-proposed, row-29 family)
+    - Candidate B0 -- OPERATOR PIN: count test_iter76's hops by structure instead of `< 145 ms`, then `git am` the row-165 patch unchanged
+    - Candidate B1 -- Nested Relay page `Author.booksConnection(first, after)` cut from the one batched `/books/by-author` fetch (row 106)
+    - Candidate B2 -- Rating summary fields `Book.reviewCount: Int!` and `Book.averageRating: Float`, computed from the one batched `/reviews/by-book` fetch
+    winner: A0
+    ship: pending (not yet decided)
+  iter-130
+    lenses: performance-and-throughput, narrative-and-docs
+    - Candidate A1 -- Cross-route TTL row coverage: an id-read whose rows all sit in a fresh cached LIST body of the same family is served from it at 0 calls; book detail after SAMPLE 2 calls / ~110 ms → 0 / ~2 ms, author detail 1 → 0
+    - Candidate A2 -- Quality gate on vitest `pool: 'threads'` (iter-129 B1, re-proposed): one config key; full-suite wall ~36-44 s → ~31 s and module-collect ~-40 %, 0 test edits
+    - Candidate A3 -- `ETag` + `If-None-Match` → 304 on GraphQL GET JSON replies (row 133, re-measured): a repeat dashboard poll sends 2082 B (490 B gzip) today, target 0 body bytes
+    - Candidate B1 -- The IDE hover lies: the shipped `GatewayOptions` TSDoc says `restBaseUrls` is "Library-only" (false since iter-122), its `downstreamCacheTtlMs` block leaves out iter-129's subset by-key hits, and 4 of the 18 members have no TSDoc at all
+    - Candidate B2 -- README's coverage claims are 12 points stale: badge "~86 % lines" and §8 "~84 % statements / ~86 % lines / ~89 % functions" vs a live 96.58 / 98.05 / 97.53 %; make the claim a floor that `vitest` enforces
+    - Candidate B3 -- README §8 "Testing" leaves 31 of 96 test files unnamed (test_iter03-65 and test_iter98-100), so a reader cannot find what pins a behaviour; backfill the index and add a set-equality guard
+    winner: B1
+    ship: REVERTED
   iter-129
     lenses: simplification-and-deletion, performance-and-throughput
     - Candidate A1 -- One admission rule: fold `depthLimit` into the cost rule, delete `security/depth-limit.ts`, and delete the validation→execute cache handshake, whose fast path is never taken (rows 59 + the iter-87 A2 "dead cache", re-measured)
@@ -10,7 +30,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Per-key slices of batched by-key bodies (row 132, re-measured at cbefeb8): an author detail view after the dashboard costs 1 call / ~55 ms instead of 3 calls / 110 ms
     - Candidate B3 -- Stale-while-revalidate (row 134, re-measured at cbefeb8): opt-in `downstreamCacheStaleMs` makes the first SAMPLE after TTL expiry ~1 ms instead of 161 ms, still 3 calls per window
     winner: B2
-    ship: pending (not yet decided)
+    ship: PUSHED 33725b7
   iter-128
     lenses: integration-and-adoption, simplification-and-deletion
     - Candidate A1 -- OPERATOR HOTFIX pin: test_iter124 EB10 waits for BOTH of A's GETs before the write (test-only; every oracle kept)
@@ -951,4 +971,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-95 scouted iterations
+97 scouted iterations

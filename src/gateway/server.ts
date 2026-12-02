@@ -39,9 +39,39 @@ import { RateLimiter, rateLimitPlugin, type RateLimitOptions } from './rate-limi
  * object afterwards has no effect on that gateway.
  */
 export interface GatewayOptions {
+  /**
+   * Base URL of the downstream REST backend; required (env `REST_BASE_URL`).
+   * An absolute http(s) URL, else `TypeError`; credentials in it are refused.
+   * A path prefix such as `/api/v1` is kept, so every route is resolved under
+   * it, and a query string or fragment is ignored here (the `REST_BASE_URL`
+   * env path refuses one instead). WHY keep the prefix: legacy REST is
+   * usually mounted under a versioned path, not at the origin root.
+   */
   restBaseUrl: string;
+  /**
+   * Largest query nesting depth admitted (default 10; env `MAX_DEPTH`). A
+   * deeper document is refused before execution, at 0 downstream calls. WHY:
+   * each nesting level can add a downstream wave, so depth bounds latency.
+   * A positive integer, else `RangeError`.
+   */
   maxDepth?: number;
+  /**
+   * Largest query cost admitted, field count times list fan-out (default
+   * 1000; env `MAX_COMPLEXITY`). A costlier document is refused before
+   * execution, at 0 downstream calls. WHY: a shallow query can still fan out
+   * into many REST calls, which depth alone does not bound. A positive
+   * integer, else `RangeError`.
+   */
   maxComplexity?: number;
+  /**
+   * Library-only DataLoader mode, a `batch` and a `cache` boolean (default
+   * `BATCHED`). Pass `NAIVE` (both frozen, importable from the package entry)
+   * to see the unbatched N+1 cost. `cache: false` (`NAIVE` included) also turns off
+   * `downstreamCacheTtlMs`, `coalesceInFlight` and list-page dedupe, so an
+   * uncached run shows every call it makes. WHY expose it: `NAIVE` is the
+   * measurable N+1 baseline that the batched default is compared against.
+   * Anything else is a `TypeError`.
+   */
   loaderOptions?: LoaderOptions;
   /** Downstream REST call timeout in ms. Finite default (30s) when omitted. */
   downstreamTimeoutMs?: number;
@@ -66,10 +96,11 @@ export interface GatewayOptions {
    */
   maxBatchSize?: number;
   /**
-   * Operator-side hook called once for every downstream REST call this gateway
-   * sends, after it settles, with its route template, HTTP status, duration,
-   * outcome and error code (see `DownstreamCallEvent`). WHY a hook and not a response
-   * field: per-route data is backend topology, which clients must not see.
+   * Library-only operator hook called once for every downstream REST call
+   * this gateway sends, after it settles, with its route template, HTTP
+   * status, duration, outcome and error code (see `DownstreamCallEvent`).
+   * WHY a hook and not a response field: per-route data is backend topology,
+   * which clients must not see.
    * Never awaited; a throw or rejection is swallowed, so it cannot change a
    * response. Budget-refused calls, calls refused after the edge client
    * disconnected, and the `/readyz` probe fire nothing; a call cancelled in
@@ -123,6 +154,14 @@ export interface GatewayOptions {
    * `loaderOptions` has `cache: false` (NAIVE included), so an uncached run
    * shows every call it makes: `{ batch: true, cache: false }` repeats at full
    * cost while `{ batch: false, cache: true }` repeats at 0.
+   * A by-key GET (`/authors/by-ids`, `/books/by-ids`, `/books/by-author`,
+   * `/reviews/by-book`) whose ids are a subset of the ids one fresh cached GET
+   * of the same route, origin and forwarded headers sent is a hit too,
+   * answered from that body filtered to its ids; a partial overlap is sent
+   * unchanged. Concurrent identical misses share one in-flight GET even with
+   * `coalesceInFlight` off (the sender counts it, joiners count 0), and a GET
+   * started after a write never joins a fill sent before it, so a cold or
+   * expiring burst sends once.
    */
   downstreamCacheTtlMs?: number;
   /**
@@ -162,14 +201,15 @@ export interface GatewayOptions {
    */
   authenticate?: Authenticate;
   /**
-   * Library-only split REST estate: a separate origin per resource family,
-   * the first path segment of the downstream route (`authors`, `books`,
-   * `reviews`), e.g. a `reviews` origin for a separate reviews service. An unset
-   * family uses `restBaseUrl`. WHY: legacy REST is rarely one service, and a
-   * reverse proxy in front would put a second hop behind this edge. Each URL
-   * follows `restBaseUrl`'s rules (path prefix kept); `forwardHeaders` go to
-   * every origin, and `/readyz` probes every distinct origin once,
-   * concurrently: `authors` with its first page, `books` with
+   * Split REST estate: a separate origin per resource family, the first path
+   * segment of the downstream route (`authors`, `books`, `reviews`), e.g. a
+   * `reviews` origin for a separate reviews service. Env
+   * `REST_BASE_URL_AUTHORS`, `REST_BASE_URL_BOOKS` and `REST_BASE_URL_REVIEWS`
+   * set it from `npm start`. An unset family uses `restBaseUrl`. WHY: legacy
+   * REST is rarely one service, and a reverse proxy in front would put a
+   * second hop behind this edge. Each URL follows `restBaseUrl`'s rules (path
+   * prefix kept); `forwardHeaders` go to every origin, and `/readyz` probes
+   * every distinct origin once, concurrently: `authors` with its first page, `books` with
    * `/books/by-ids?ids=__readyz__`, `reviews` with
    * `/reviews/by-book?bookIds=__readyz__` (the first family in that order
    * names a shared origin). A split estate's 503 adds `family`, the first
@@ -198,7 +238,17 @@ export interface GatewayOptions {
 type YogaInstance = YogaServerInstance<Record<string, never>, GatewayContext>;
 
 export interface GatewayServer {
+  /**
+   * The underlying GraphQL Yoga instance, for hosts that need its plugin or
+   * router surface. Mounting it directly bypasses `maxRequestBytes` and the
+   * drain, so prefer `fetch` or `nodeListener` for serving.
+   */
   yoga: YogaInstance;
+  /**
+   * WHATWG `fetch` handler serving GraphQL, `/healthz` and `/readyz`; it
+   * enforces `maxRequestBytes`. After `close()` every call answers 503 at once,
+   * and `close()` waits for the calls already in flight.
+   */
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   /**
    * Drain-aware listener for `http.createServer`: every request goes through
@@ -208,6 +258,12 @@ export interface GatewayServer {
    * The same function on every read, so it can be passed and compared freely.
    */
   nodeListener: RequestListener;
+  /**
+   * Starts draining: new requests get 503, and the promise resolves once the
+   * in-flight `fetch` calls and `nodeListener` writes settle, or after a 5 s
+   * cap. Safe to call twice (SIGINT then SIGTERM): a later call shares the
+   * pending drain. It does not close an `http.Server`; the host does that.
+   */
   close(): Promise<void>;
 }
 
