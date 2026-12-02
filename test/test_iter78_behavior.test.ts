@@ -42,6 +42,10 @@ type BookOut = { id: string; reviews?: Ided[] };
 type Rec = { path: string; url: string; arrive: number; done: number };
 
 const HOP_MS = 145;
+/** Each counted backend call is held this long before its handler runs. */
+const HOLD_MS = 50;
+/** Counted runs per shape after the warm-up; the hop number is their minimum. */
+const HOP_RUNS = 3;
 
 /** EB6 query (nested first on both levels). */
 const EB6_Q = '{ authors(first:5){ edges{ node{ id books(first:1){ id reviews(first:1){ id } } } } } }';
@@ -86,6 +90,8 @@ let viaProxy: Gateway;
 const recs: Rec[] = [];
 const delays: Record<string, number> = {};
 const hops = new Map<string, number>();
+const counters: FastifyInstance[] = [];
+let naiveMs = Number.NaN;
 
 async function resetStats(): Promise<void> {
   const r = await fetch(`${base}/__stats/reset`, { method: 'POST' });
@@ -139,12 +145,70 @@ function idsParam(url: string, name: string): string[] {
   return String(u.searchParams.get(name) ?? '').split(',').filter(Boolean);
 }
 
-const hopShapes: Array<[string, string]> = [
-  ['BAB_FIRST', '{ book(id:"a1-b1"){ author{ books(first:1){ id } } } }'],
-  ['BAB_PLAIN', '{ book(id:"a1-b1"){ author{ books{ id } } } }'],
-  ['AUTHOR_FIRST', '{ author(id:"a1"){ books(first:1){ id } } }'],
-  ['BOOK_FIRST', '{ book(id:"a1-b1"){ reviews(first:1){ id } } }'],
+/**
+ * A fresh bundled backend whose onRequest hook counts hops, reply-aware: a call
+ * starts a new hop when it is the first call since `take()`, or when some held
+ * call has finished its hold since the previous hop began. A dependent call can
+ * only be sent after its dependency's reply, which comes after that hold ended,
+ * so real hops never merge (no under-count). Load can only ADD a hop (a sibling
+ * arriving after another call's hold ended), so the minimum over runs is sound.
+ */
+async function countingBackend(): Promise<{ app: FastifyInstance; base: string; take: () => number }> {
+  const backend = buildBackend({ latencyMs: 0 }).app;
+  let hopCount = 0;
+  let released = false;
+  backend.addHook('onRequest', async (req) => {
+    if (req.url.startsWith('/__')) return;
+    if (hopCount === 0 || released) {
+      hopCount++;
+      released = false;
+    }
+    await new Promise((r) => setTimeout(r, HOLD_MS));
+    released = true;
+  });
+  const url = await backend.listen({ port: 0, host: '127.0.0.1' });
+  const take = (): number => {
+    const n = hopCount;
+    hopCount = 0;
+    released = false;
+    return n;
+  };
+  return { app: backend, base: url, take };
+}
+
+/**
+ * Minimum hop count of HOP_RUNS sequential requests after 1 uncounted warm-up.
+ * Every counted run must be error-free with exactly `total` downstream calls.
+ */
+async function minHops(g: Gateway, take: () => number, query: string, total: number): Promise<number> {
+  await gql(g, query); // warm-up
+  take();
+  const counts: number[] = [];
+  for (let i = 0; i < HOP_RUNS; i++) {
+    const body = await gql(g, query);
+    expect(body.errors, `hop run errors: ${query}`).toBeUndefined();
+    expect(body.extensions?.downstreamCalls?.total, `hop run total: ${query}`).toBe(total);
+    counts.push(take());
+  }
+  return Math.min(...counts);
+}
+
+const BAB_FIRST = '{ book(id:"a1-b1"){ author{ books(first:1){ id } } } }';
+/** [key, loader mode, query, exact downstream total per counted run] */
+const hopShapes: Array<[string, 'batched' | 'naive', string, number]> = [
+  ['BAB_FIRST', 'batched', BAB_FIRST, 3],
+  ['BAB_PLAIN', 'batched', '{ book(id:"a1-b1"){ author{ books{ id } } } }', 3],
+  ['AUTHOR_FIRST', 'batched', '{ author(id:"a1"){ books(first:1){ id } } }', 2],
+  ['BOOK_FIRST', 'batched', '{ book(id:"a1-b1"){ reviews(first:1){ id } } }', 2],
+  ['BAB_FIRST_NAIVE', 'naive', BAB_FIRST, 3],
 ];
+
+/** structural hop number of a shape (min of HOP_RUNS counted runs) */
+function hop(key: string): number {
+  const n = hops.get(key);
+  expect(n, `no hop count for ${key}`).toBeTypeOf('number');
+  return n!;
+}
 
 beforeAll(async () => {
   app = buildBackend({ latencyMs: 0 }).app;
@@ -190,8 +254,18 @@ beforeAll(async () => {
   gw = createGateway({ restBaseUrl: base });
   naive = createGateway({ restBaseUrl: base, loaderOptions: NAIVE });
   viaProxy = createGateway({ restBaseUrl: proxyBase });
-  const slow = createGateway({ restBaseUrl: slowBase });
-  await Promise.all(hopShapes.map(async ([k, s]) => hops.set(k, await fastestMs(slow, s))));
+  const slowNaive = createGateway({ restBaseUrl: slowBase, loaderOptions: NAIVE });
+  await Promise.all([
+    ...hopShapes.map(async ([k, mode, q, total]) => {
+      const c = await countingBackend();
+      counters.push(c.app);
+      const g = createGateway({ restBaseUrl: c.base, ...(mode === 'naive' ? { loaderOptions: NAIVE } : {}) });
+      hops.set(k, await minHops(g, c.take, q, total));
+    }),
+    (async () => {
+      naiveMs = await fastestMs(slowNaive, BAB_FIRST);
+    })(),
+  ]);
 }, 30_000);
 
 afterAll(async () => {
@@ -199,6 +273,7 @@ afterAll(async () => {
   await slowApp.close();
   await proxy.close();
   await stub.close();
+  await Promise.all(counters.map((c) => c.close()));
 });
 
 // ---------- EB1 ----------
@@ -538,7 +613,7 @@ describe('EB10 - lookahead preserved', () => {
   it.each([
     ['author(a1){ books(first:1) }', '{ author(id:"a1"){ books(first:1){ id } } }', '/authors/by-ids', '/books/by-author', 'AUTHOR_FIRST'],
     ['book(a1-b1){ reviews(first:1) }', '{ book(id:"a1-b1"){ reviews(first:1){ id } } }', '/books/by-ids', '/reviews/by-book', 'BOOK_FIRST'],
-  ])('%s: 2 BATCHED calls, child sent before the root answers, 1 hop-pair', async (_l, q, rootPath, childPath, key) => {
+  ])('%s: 2 BATCHED calls, child sent before the root answers, exactly 1 hop', async (_l, q, rootPath, childPath, key) => {
     const { stats } = await measured(gw, q);
     expect(stats.total).toBe(2);
     expect(stats.byRoute).toEqual({ [rootPath]: 1, [childPath]: 1 });
@@ -554,7 +629,7 @@ describe('EB10 - lookahead preserved', () => {
     } finally {
       delete delays[rootPath];
     }
-    expect(hops.get(key)).toBeLessThan(HOP_MS);
+    expect(hop(key)).toBe(1);
   });
 
   it('book(a1-b1){ author{ books(first:1) } } keeps 2 serial hops and 3 calls, one per route, like the unbounded shape', async () => {
@@ -565,8 +640,13 @@ describe('EB10 - lookahead preserved', () => {
     expect(stats.total).toBe(3);
     expect(stats.byRoute).toEqual({ '/books/by-ids': 1, '/authors/by-ids': 1, '/books/by-author': 1 });
     expect(stats.byRoute).toEqual(plain.stats.byRoute);
-    expect(hops.get('BAB_FIRST')).toBeLessThan(HOP_MS);
-    expect(hops.get('BAB_PLAIN')).toBeLessThan(HOP_MS);
+    expect(hop('BAB_FIRST')).toBe(2);
+    expect(hop('BAB_PLAIN')).toBe(2);
+  });
+
+  it('negative twin: the same book(a1-b1){ author{ books(first:1) } } under NAIVE is 3 hops and >= 145 ms', () => {
+    expect(hop('BAB_FIRST_NAIVE')).toBe(3);
+    expect(naiveMs).toBeGreaterThanOrEqual(HOP_MS);
   });
 });
 

@@ -112,7 +112,7 @@ describe('EB2-EB4 - test_iter103 bursts explain themselves, keep exact counts, a
 });
 
 // ---------------------------------------------------------------- EB5 / EB6 / EB7 (iter81)
-describe('EB5-EB7 - test_iter81 resamples every `< HOP_MS` site alone; `>=` sites stay single-pass', () => {
+describe('EB5-EB7 - test_iter81 counts every former `< HOP_MS` site structurally; `>=` sites stay single-pass', () => {
   const src = readTest('81');
   const ls = lines(src);
 
@@ -120,40 +120,36 @@ describe('EB5-EB7 - test_iter81 resamples every `< HOP_MS` site alone; `>=` site
     expect(ls).toContain('const HOP_MS = 145;');
   });
 
-  it('EB5: every `toBeLessThan(HOP_MS)` reads a resampled fastest, and the required keys are all covered', () => {
-    const lt = ls.filter((l) => l.includes('toBeLessThan(HOP_MS)'));
-    expect(lt.length).toBeGreaterThanOrEqual(6);
-    const keys: string[] = [];
-    for (const l of lt) {
-      const m = /^expect\(await resampledFastest\('(\w+)', (\d+), HOP_MS\)\)\.toBeLessThan\(HOP_MS\);$/.exec(l);
-      expect(m, `not resampled: ${l}`).not.toBeNull();
-      keys.push(m![1]!);
-    }
-    for (const k of ['EB1', 'EB2', 'EB6_LIT', 'EB6_VAR_T', 'EB7', 'EB8_OK']) expect(keys).toContain(k);
+  it('EB5: no wall-clock `<` bound is left, and every former `<` key asserts an exact structural hop count', () => {
+    // iter-132: the resampled `toBeLessThan(HOP_MS)` / `toBeLessThan(ONE_HOP_MS)` sites became exact hop counts
+    expect(ls.filter((l) => l.includes('toBeLessThan(HOP_MS)') || l.includes('toBeLessThan(ONE_HOP_MS)'))).toEqual([]);
+    for (const k of ['EB1', 'EB2', 'EB6_LIT', 'EB6_VAR_T', 'EB7', 'EB8_OK']) expect(ls).toContain(`expect(hop('${k}')).toBe(2);`);
+    expect(ls).toContain("expect(hop('EB3')).toBe(1);");
     // no `.fastest` is compared with `<` directly any more
     expect(src).not.toMatch(/\.fastest\)\.toBeLessThan\(/);
   });
 
-  it('EB5: the resample helper re-measures alone, sequentially, <= 3 extra rounds of 5, stops at the first miss-free round, asserts totals', () => {
-    const body = fnBody(src, 'resampledFastest');
-    expect(body, 'resampledFastest missing').not.toBeNull();
-    expect(ls).toContain('const RESAMPLE_ROUNDS = 3;');
-    // outer loop bounded by RESAMPLE_ROUNDS and gated on the running min still missing the bound
-    expect(body).toMatch(/for \(let round = 0; round < RESAMPLE_ROUNDS && Math\.min\(\.\.\.all\) >= bound; round\+\+\)/);
-    expect(body).toMatch(/for \(let i = 0; i < 5; i\+\+\)/);
+  it('EB5: the hop-count helper warms up once, counts HOP_RUNS runs sequentially at a 50 ms hold, asserts totals, returns the min', () => {
+    expect(ls).toContain('const HOLD_MS = 50;');
+    expect(ls).toContain('const HOP_RUNS = 3;');
+    const body = fnBody(src, 'minHops');
+    expect(body, 'minHops missing').not.toBeNull();
+    const loopAt = body!.search(/for \(let i = 0; i < HOP_RUNS; i\+\+\)/);
+    expect(loopAt).toBeGreaterThan(0);
+    // exactly 1 uncounted warm-up request before the loop, one counted request per iteration
+    expect((body!.slice(0, loopAt).match(/await gql\(/g) ?? []).length).toBe(1);
+    expect((body!.slice(loopAt).match(/await gql\(/g) ?? []).length).toBe(1);
     expect(body).not.toContain('Promise.all');
-    // the concurrent-phase samples are included in the minimum
-    expect(body).toMatch(/const all = \[\.\.\.tm\.samples\];/);
-    expect(body).toContain('return Math.min(...all);');
-    // every resampled run asserts no errors and the exact downstream total
+    expect(body).toContain('return Math.min(...counts);');
+    // every counted run asserts no errors and the exact downstream total
     expect(body).toMatch(/expect\(body\.errors[^)]*\)\.toBeUndefined\(\);/);
     expect(body).toMatch(/expect\(body\.extensions\?\.downstreamCalls\?\.total[^)]*\)\.toBe\(total\);/);
   });
 
-  it('EB5/EB7: resampling lives outside measureShape, whose pinned body is unchanged in shape', () => {
+  it('EB5/EB7: hop counting lives outside measureShape, whose pinned body is unchanged in shape', () => {
     const ms = fnBody(src, 'measureShape');
     expect(ms).not.toBeNull();
-    expect(ms).not.toMatch(/resample|RESAMPLE/);
+    expect(ms).not.toMatch(/resample|RESAMPLE|hop|HOP_RUNS|HOLD_MS/i);
     expect(ms).toMatch(/for \(let i = 0; i < 5; i\+\+\)/);
     expect((ms!.match(/performance\.now\(\)/g) ?? []).length).toBe(2);
     expect(ms).toContain('fastest: Math.min(...samples)');
@@ -249,7 +245,7 @@ describe('EB12 - README §8 and PRODUCT row 122', () => {
   const readme = readRepo('README.md');
   const product = readRepo('PRODUCT.md');
 
-  it('README §8 "not load-invariant" paragraph explains resampled `<` vs single-pass `>=` against 145 ms', () => {
+  it('README §8 "not load-invariant" paragraph explains resampled `<` vs single-pass `>=` against 145 ms, and structural hop counts', () => {
     const s8 = readme.slice(readme.indexOf('## 8. Testing'), readme.indexOf('## 9.'));
     const para = s8.split('\n').find((l) => l.includes('not load-invariant'));
     expect(para, 'no "not load-invariant" paragraph in §8').toBeDefined();
@@ -257,6 +253,9 @@ describe('EB12 - README §8 and PRODUCT row 122', () => {
     expect(para).toMatch(/single-pass fastest/);
     expect(para).toContain('145 ms');
     expect(para).toMatch(/load only adds time/);
+    // iter-132: the hop-count files no longer use wall-clock `<` bounds
+    expect(para).toMatch(/count hops structurally/);
+    expect(para).toContain('50 ms');
   });
 
   it('PRODUCT.md has row 122 HOTFIX (bcb46cb post-release BROKEN) with status done | 107', () => {

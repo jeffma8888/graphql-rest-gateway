@@ -12,11 +12,14 @@ import { createGateway, buildBackend, NAIVE } from '../src/lib';
  * Black-box: bundled backend in-process on port 0, gateway driven through
  * createGateway(...).fetch. Call counts come from the backend's /__stats
  * counter (total + byRoute) and are cross-checked against
- * extensions.downstreamCalls.total. Hops: each timed shape gets its OWN
- * latencyMs:50 backend + gateway, so timed runs of one shape are sequential
- * and never overlap another timed shape on the same backend; the shapes run
- * side by side to keep the file fast. Fastest of 5 runs after 1 warm-up;
- * "2 hops" < 145 ms, "3 hops" >= 145 ms (the iter-70/76 threshold).
+ * extensions.downstreamCalls.total. Hops are counted structurally: each
+ * shape gets its OWN reply-aware counting backend (every call held 50 ms) and
+ * its hop number is the minimum of 3 sequential runs after 1 warm-up, so a
+ * loaded host cannot turn a 1- or 2-hop key red. Each timed shape also gets its
+ * OWN latencyMs:50 backend + gateway (fastest of 5 runs after 1 warm-up), which
+ * keeps the per-key call/route oracles and the "3 hops" >= 145 ms lower bound
+ * (the iter-70/76 threshold); load only adds time, so `>=` is load-proof.
+ * The shapes run side by side to keep the file fast.
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -34,7 +37,10 @@ type GqlResult = {
 type Vars = Record<string, unknown> | undefined;
 
 const HOP_MS = 145;
-const ONE_HOP_MS = 95;
+/** Each counted backend call is held this long before its handler runs. */
+const HOLD_MS = 50;
+/** Counted runs per shape after the warm-up; the hop number is their minimum. */
+const HOP_RUNS = 3;
 
 const A = 'author(id: "a1") { books { reviews { id } } }';
 const LIST_COUNT = 'authors(first: 3) { totalCount }';
@@ -138,29 +144,78 @@ async function measureShape(mode: Mode, query: string, variables: Vars): Promise
   return { fastest: Math.min(...samples), samples, totals, stats, last, g, query, variables };
 }
 
-/** Extra sequential rounds of 5 a `<` site may take when the concurrent phase missed. */
-const RESAMPLE_ROUNDS = 3;
+// ---------------------------------------------------------------- counted hops
+/** exact downstream total of every counted run, per timedShapes key */
+const HOP_TOTALS: Record<string, number> = {
+  EB1: 4,
+  EB2: 4,
+  EB3: 3,
+  EB4: 4,
+  EB5_NAMED: 4,
+  EB5_INLINE: 4,
+  EB6_LIT: 4,
+  EB6_VAR_F: 4,
+  EB6_VAR_T: 4,
+  EB7: 4,
+  EB8_OK: 4,
+  EB8_REFUSE: 4,
+  EB10_SCHEMA: 3,
+  EB10_NAIVE_EB1: 6,
+  EB10_NAIVE_EB2: 6,
+};
+const hops = new Map<string, number>();
+const counterApps: FastifyInstance[] = [];
 
 /**
- * Fastest sample for a `<` bound, resampled ALONE when the concurrent phase missed it.
- * Sound because the backend sleep is a hard floor: a shape with one more hop can never
- * dip under the bound however many samples are taken, and load only ever adds time.
- * Stops at the first round that goes under `bound`; every resampled run still asserts
- * no errors and the shape's exact downstream total. `>=` sites never call this.
+ * A fresh bundled backend whose onRequest hook counts hops, reply-aware: a call
+ * starts a new hop when it is the first call since `take()`, or when some held
+ * call has finished its hold since the previous hop began. A dependent call can
+ * only be sent after its dependency's reply, which comes after that hold ended,
+ * so real hops never merge (no under-count). Load can only ADD a hop (a sibling
+ * arriving after another call's hold ended), so the minimum over runs is sound.
  */
-async function resampledFastest(key: string, total: number, bound: number): Promise<number> {
-  const tm = t(key);
-  const all = [...tm.samples];
-  for (let round = 0; round < RESAMPLE_ROUNDS && Math.min(...all) >= bound; round++) {
-    for (let i = 0; i < 5; i++) {
-      const t0 = performance.now();
-      const body = await gql(tm.g, tm.query, tm.variables);
-      all.push(performance.now() - t0);
-      expect(body.errors, `${key} resample errors`).toBeUndefined();
-      expect(body.extensions?.downstreamCalls?.total, `${key} resample total`).toBe(total);
+async function countingBackend(): Promise<{ base: string; take: () => number }> {
+  const cApp = buildBackend({ latencyMs: 0 }).app;
+  counterApps.push(cApp);
+  let hopCount = 0;
+  let released = false;
+  cApp.addHook('onRequest', async (req) => {
+    if (req.url.startsWith('/__')) return;
+    if (hopCount === 0 || released) {
+      hopCount++;
+      released = false;
     }
+    await new Promise((r) => setTimeout(r, HOLD_MS));
+    released = true;
+  });
+  const cBase = await cApp.listen({ port: 0, host: '127.0.0.1' });
+  const take = (): number => {
+    const n = hopCount;
+    hopCount = 0;
+    released = false;
+    return n;
+  };
+  return { base: cBase, take };
+}
+
+/**
+ * Own counting backend + gateway: minimum hop count of HOP_RUNS sequential runs
+ * after 1 uncounted warm-up. Every counted run must be error-free with exactly
+ * `total` downstream calls.
+ */
+async function minHops(mode: Mode, query: string, variables: Vars, total: number): Promise<number> {
+  const { base: cBase, take } = await countingBackend();
+  const g = createGateway({ restBaseUrl: cBase, ...(mode === 'naive' ? { loaderOptions: NAIVE } : {}) });
+  await gql(g, query, variables); // warm-up
+  take();
+  const counts: number[] = [];
+  for (let i = 0; i < HOP_RUNS; i++) {
+    const body = await gql(g, query, variables);
+    expect(body.errors, `hop run errors: ${query}`).toBeUndefined();
+    expect(body.extensions?.downstreamCalls?.total, `hop run total: ${query}`).toBe(total);
+    counts.push(take());
   }
-  return Math.min(...all);
+  return Math.min(...counts);
 }
 
 let app: FastifyInstance;
@@ -173,22 +228,33 @@ beforeAll(async () => {
   base = await app.listen({ port: 0, host: '127.0.0.1' });
   gw = createGateway({ restBaseUrl: base });
   naive = createGateway({ restBaseUrl: base, loaderOptions: NAIVE });
-  await Promise.all(
-    timedShapes.map(async ([key, mode, q, v]) => {
+  await Promise.all([
+    ...timedShapes.map(async ([key, mode, q, v]) => {
       timed.set(key, await measureShape(mode, q, v));
     }),
-  );
+    ...timedShapes.map(async ([key, mode, q, v]) => {
+      hops.set(key, await minHops(mode, q, v, HOP_TOTALS[key]!));
+    }),
+  ]);
 }, 60_000);
 
 afterAll(async () => {
   await app.close();
   await Promise.all(timedApps.map((a) => a.close()));
+  await Promise.all(counterApps.map((a) => a.close()));
 });
 
 function t(key: string): Timed {
   const r = timed.get(key);
   expect(r, `no timing for ${key}`).toBeDefined();
   return r!;
+}
+
+/** structural hop number of a shape (min of HOP_RUNS counted runs) */
+function hop(key: string): number {
+  const n = hops.get(key);
+  expect(n, `no hop count for ${key}`).toBeTypeOf('number');
+  return n!;
 }
 
 /** One request against the fast backend; extensions total == backend total. */
@@ -220,8 +286,8 @@ describe('EB1 - a count-only list root keeps the prefetch', () => {
   it('{ A authors(first:3){ totalCount } }: no errors, 4 calls one per route', async () => {
     await expectCalls('EB1', EB1, undefined, 4, R_EB1);
   });
-  it('EB1 fastest < 145 ms (2 serial hops)', async () => {
-    expect(await resampledFastest('EB1', 4, HOP_MS)).toBeLessThan(HOP_MS);
+  it('EB1 is exactly 2 structural hops', () => {
+    expect(hop('EB1')).toBe(2);
   });
 });
 
@@ -232,8 +298,8 @@ describe('EB2 - a scalar-only list root keeps the prefetch', () => {
     expect(edges).toHaveLength(3);
     for (const e of edges) expect(typeof e.node.name).toBe('string');
   });
-  it('EB2 fastest < 145 ms', async () => {
-    expect(await resampledFastest('EB2', 4, HOP_MS)).toBeLessThan(HOP_MS);
+  it('EB2 is exactly 2 structural hops', () => {
+    expect(hop('EB2')).toBe(2);
   });
 });
 
@@ -241,8 +307,8 @@ describe('EB3 - a book(id){ reviews } root next to a count list', () => {
   it('3 calls: /books/by-ids, /reviews/by-book, /authors once each', async () => {
     await expectCalls('EB3', EB3, undefined, 3, R_EB3);
   });
-  it('EB3 fastest < 95 ms (1 hop)', async () => {
-    expect(await resampledFastest('EB3', 3, ONE_HOP_MS)).toBeLessThan(ONE_HOP_MS);
+  it('EB3 is exactly 1 structural hop', () => {
+    expect(hop('EB3')).toBe(1);
   });
 });
 
@@ -252,7 +318,8 @@ describe('EB4 - a list that reaches books still refuses (negative oracle)', () =
     const nv = await gql(naive, EB4);
     expect(body.data).toEqual(nv.data);
   });
-  it('EB4 fastest >= 145 ms (3 hops)', () => {
+  it('EB4 is exactly 3 structural hops, fastest >= 145 ms', () => {
+    expect(hop('EB4')).toBe(3);
     expect(t('EB4').fastest).toBeGreaterThanOrEqual(HOP_MS);
   });
 });
@@ -267,45 +334,48 @@ describe('EB5 - books reached through fragments still refuses', () => {
       const eb4 = await gql(gw, EB4);
       expect(body.data).toEqual(eb4.data);
     });
-    it(`${name}: fastest >= 145 ms`, () => {
+    it(`${name}: exactly 3 structural hops, fastest >= 145 ms`, () => {
+      expect(hop(key)).toBe(3);
       expect(t(key).fastest).toBeGreaterThanOrEqual(HOP_MS);
     });
   }
 });
 
 describe('EB6 - @skip/@include honoured inside the list', () => {
-  it('books @skip(if: true): 4 calls, fastest < 145 ms, no books in the list', async () => {
+  it('books @skip(if: true): 4 calls, exactly 2 structural hops, no books in the list', async () => {
     const body = await expectCalls('EB6_LIT', EB6_LIT, undefined, 4, R_EB1);
     const edges = (body.data?.authors as { edges: Array<{ node: Record<string, unknown> }> }).edges;
     for (const e of edges) expect(e.node).not.toHaveProperty('books');
-    expect(await resampledFastest('EB6_LIT', 4, HOP_MS)).toBeLessThan(HOP_MS);
+    expect(hop('EB6_LIT')).toBe(2);
   });
-  it('books @skip(if: $s) with s=false: 4 calls, fastest >= 145 ms', async () => {
+  it('books @skip(if: $s) with s=false: 4 calls, exactly 3 structural hops, fastest >= 145 ms', async () => {
     const body = await expectCalls('EB6_VAR_F', EB6_VAR, { s: false }, 4, R_EB1);
     const edges = (body.data?.authors as { edges: Array<{ node: Record<string, unknown> }> }).edges;
     for (const e of edges) expect(e.node).toHaveProperty('books');
+    expect(hop('EB6_VAR_F')).toBe(3);
     expect(t('EB6_VAR_F').fastest).toBeGreaterThanOrEqual(HOP_MS);
   });
-  it('books @skip(if: $s) with s=true: 4 calls, fastest < 145 ms', async () => {
+  it('books @skip(if: $s) with s=true: 4 calls, exactly 2 structural hops', async () => {
     await expectCalls('EB6_VAR_T', EB6_VAR, { s: true }, 4, R_EB1);
-    expect(await resampledFastest('EB6_VAR_T', 4, HOP_MS)).toBeLessThan(HOP_MS);
+    expect(hop('EB6_VAR_T')).toBe(2);
   });
 });
 
 describe('EB7 - a count root hidden in a root fragment keeps the prefetch', () => {
-  it('query { A ... on Query { authors(first:2){ totalCount } } }: 4 calls, fastest < 145 ms', async () => {
+  it('query { A ... on Query { authors(first:2){ totalCount } } }: 4 calls, exactly 2 structural hops', async () => {
     await expectCalls('EB7', EB7, undefined, 4, R_EB1);
-    expect(await resampledFastest('EB7', 4, HOP_MS)).toBeLessThan(HOP_MS);
+    expect(hop('EB7')).toBe(2);
   });
 });
 
 describe('EB8 - multiple list roots', () => {
-  it('two count/cursor list roots: 4 calls (/authors x1, same offset shares the largest page), fastest < 145 ms', async () => {
+  it('two count/cursor list roots: 4 calls (/authors x1, same offset shares the largest page), exactly 2 structural hops', async () => {
     await expectCalls('EB8_OK', EB8_OK, undefined, 4, R_EB8);
-    expect(await resampledFastest('EB8_OK', 4, HOP_MS)).toBeLessThan(HOP_MS);
+    expect(hop('EB8_OK')).toBe(2);
   });
-  it('if either list root selects books, it refuses: 4 calls, fastest >= 145 ms', async () => {
+  it('if either list root selects books, it refuses: 4 calls, exactly 3 structural hops, fastest >= 145 ms', async () => {
     await expectCalls('EB8_REFUSE', EB8_REFUSE, undefined, 4, R_EB8);
+    expect(hop('EB8_REFUSE')).toBe(3);
     expect(t('EB8_REFUSE').fastest).toBeGreaterThanOrEqual(HOP_MS);
   });
 });
@@ -322,7 +392,7 @@ describe('EB9 - the Book.author gate shares the rule', () => {
 });
 
 describe('EB10 - other refusals unchanged', () => {
-  it('{ A __schema { queryType { name } } }: 3 calls, fastest >= 145 ms', async () => {
+  it('{ A __schema { queryType { name } } }: 3 calls, exactly 3 structural hops, fastest >= 145 ms', async () => {
     const tm = t('EB10_SCHEMA');
     const { body, stats } = await measured(gw, EB10_SCHEMA);
     expect(body.errors).toBeUndefined();
@@ -330,13 +400,15 @@ describe('EB10 - other refusals unchanged', () => {
     expect(stats.byRoute).toEqual(R_A_ONLY);
     expect((body.data?.__schema as { queryType: { name: string } }).queryType.name).toBe('Query');
     expect(tm.totals).toEqual([3, 3, 3, 3, 3]);
+    expect(hop('EB10_SCHEMA')).toBe(3);
     expect(tm.fastest).toBeGreaterThanOrEqual(HOP_MS);
   });
   for (const key of ['EB10_NAIVE_EB1', 'EB10_NAIVE_EB2'] as const) {
-    it(`${key}: NAIVE loaders, no errors, fastest >= 145 ms (no prefetch with cache off)`, () => {
+    it(`${key}: NAIVE loaders, no errors, exactly 3 structural hops, fastest >= 145 ms (no prefetch with cache off)`, () => {
       const tm = t(key);
       expect(tm.last.errors).toBeUndefined();
       expect(tm.last.data).toBeTruthy();
+      expect(hop(key)).toBe(3);
       expect(tm.fastest).toBeGreaterThanOrEqual(HOP_MS);
     });
   }

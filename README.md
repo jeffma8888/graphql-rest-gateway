@@ -3,7 +3,7 @@
 > Schema-first GraphQL gateway that wraps REST backends and kills the N+1 problem with request-scoped DataLoader batching.
 
 [![CI](https://github.com/jeffma8888/graphql-rest-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/jeffma8888/graphql-rest-gateway/actions/workflows/ci.yml)
-![tests](https://img.shields.io/badge/tests-2654%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-2655%20passing-brightgreen)
 ![coverage](https://img.shields.io/badge/coverage-~86%25%20lines-green)
 ![node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)
 ![license](https://img.shields.io/badge/license-MIT-blue)
@@ -429,7 +429,7 @@ The `RestClient` and the REST backend both count calls; the backend exposes `GET
 
 ## 8. Testing
 
-`npm test` — 2654 tests across 97 files (Vitest), all green. The suite needs no git checkout, so it runs the same from a tarball or ZIP export:
+`npm test` — 2655 tests across 97 files (Vitest), all green. The suite needs no git checkout, so it runs the same from a tarball or ZIP export:
 
 - **Unit** — DataLoader batching/grouping/caching (`loaders.test.ts`), Relay cursor round-trip + pageInfo (`pagination.test.ts`), depth/complexity rules (`security.test.ts`), auth parsing + redaction (`auth.test.ts`).
 - **Integration** — full request through the real Yoga HTTP handler (`integration.test.ts`): nested query, cursor pagination across pages, depth rejection, complexity rejection, auth redaction.
@@ -506,7 +506,7 @@ If someone deletes a loader or sneaks a fetch into a resolver, the batched count
 
 - **N+1 oracle guard** (`n-plus-1-guard.test.ts`): pins the N+1 oracle's assertions without git. It reads `n-plus-1.test.ts` as text and requires its three test titles, the exact 21 / 3 call-count and per-route `expect` lines and the identical-data assertion, and no `.skip`/`.only`/`.todo`/`.fails`/`.skipIf`/`.runIf`/`xit(`/`xdescribe(`. It works in any copy of the repo and keeps biting after a weakening is committed.
 
-Same-process throughput ratios are not load-invariant in the parallel suite (the two mounts do not slow down together on a busy host), so they live in serial bench scripts such as `npm run bench:listener`, run on a quiet host, never in `npm test`. Absolute latency bounds in `npm test` compare against the 145 ms hop threshold using a resampled fastest for `<` (measured alone again when the concurrent pass misses) or a single-pass fastest for `>=`, because load only adds time and the backend's per-hop sleep is a floor no extra sample can beat.
+Same-process throughput ratios are not load-invariant in the parallel suite (the two mounts do not slow down together on a busy host), so they live in serial bench scripts such as `npm run bench:listener`, run on a quiet host, never in `npm test`. Absolute latency bounds in `npm test` compare against the 145 ms hop threshold using a resampled fastest for `<` (measured alone again when the concurrent pass misses) or a single-pass fastest for `>=`, because load only adds time and the backend's per-hop sleep is a floor no extra sample can beat. Hop counts in test_iter76/78/81 do not use wall-clock upper bounds at all: they count hops structurally (a counting backend holding each call 50 ms, min of 3 runs), so a loaded host cannot turn a 1- or 2-hop key red.
 
 Coverage (`npm run coverage`, istanbul): **~84% statements / ~86% lines / ~89% functions**. Uncovered lines are mostly defensive error branches.
 

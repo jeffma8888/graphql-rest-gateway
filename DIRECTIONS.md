@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-132
+    lenses: new-capability, hardening/DX
+    - Candidate A0 -- OPERATOR PIN 2026-12-01b: take test_iter78 (3 sites) and test_iter81 (6 + `ONE_HOP_MS`) off wall-clock `toBeLessThan` with iter-131's counting backend
+    - Candidate A1 -- Cost preview (dry run): an opt-in request flag returns `extensions.queryComplexity` and the admission verdict at 0 downstream calls, without running resolvers
+    - Candidate A2 -- Nested Relay page `Author.booksConnection(first, after)` sliced from the one batched `/books/by-author` fetch (row 106)
+    - Candidate B0 -- OPERATOR 2026-12-01b pin: take test_iter78 (3 sites) and test_iter81 (6 + `ONE_HOP_MS`) off wall-clock `toBeLessThan` with iter-131's counting backend
+    - Candidate B1 -- `DOWNSTREAM_ERROR` echoes the backend's HTTP reason phrase verbatim to every GraphQL client; send the canonical phrase for the status instead
+    - Candidate B2 -- Finish the hop de-flake class: move test_iter58/63/70's 11 `toBeLessThan(<ms>)` sites onto a shared counting-backend helper, with a ratchet guard on new wall-clock upper bounds
+    winner: A0
+    ship: pending (not yet decided)
   iter-131
     lenses: narrative-and-docs, new-capability
     - Candidate A0 -- OPERATOR PIN: count test_iter76's hops by structure instead of `< 145 ms`, then `git am` the row-165 patch unchanged
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B1 -- Nested Relay page `Author.booksConnection(first, after)` cut from the one batched `/books/by-author` fetch (row 106)
     - Candidate B2 -- Rating summary fields `Book.reviewCount: Int!` and `Book.averageRating: Float`, computed from the one batched `/reviews/by-book` fetch
     winner: A0
-    ship: pending (not yet decided)
+    ship: PUSHED 51ad4e8
   iter-130
     lenses: performance-and-throughput, narrative-and-docs
     - Candidate A1 -- Cross-route TTL row coverage: an id-read whose rows all sit in a fresh cached LIST body of the same family is served from it at 0 calls; book detail after SAMPLE 2 calls / ~110 ms → 0 / ~2 ms, author detail 1 → 0
@@ -971,4 +981,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-97 scouted iterations
+98 scouted iterations
