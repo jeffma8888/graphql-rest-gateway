@@ -264,15 +264,15 @@ describe('EB6 - /readyz is unready on a redirecting backend', () => {
 describe('EB7 - check-backend fails pre-flight', () => {
   it('302: ok false, /authors names the 302, 4 routes skipped; legacy 1, foreign 0', async () => {
     status = 302;
-    const rep = (await checkBackend(legacyUrl)) as {
-      ok: boolean;
-      routes: Array<{ route: string; ok: boolean; problem: string | null }>;
-    };
+    const rep = await checkBackend(legacyUrl);
     expect(rep.ok).toBe(false);
+    // iter-134 (row 171): the same status, reason and route, plus where the 3xx points.
+    const location = `${foreignUrl}/authors?offset=0&limit=10`;
     expect(rep.routes[0]).toEqual({
       route: '/authors',
       ok: false,
-      problem: 'Downstream REST error 302 Found for /authors',
+      problem: `Downstream REST error 302 Found for /authors; redirected to ${location}, which the gateway never follows; set REST_BASE_URL to ${foreignUrl}`,
+      redirect: { status: 302, location, suggestedBaseUrl: foreignUrl },
     });
     const rest = rep.routes.slice(1);
     expect(rest.map((r) => r.route)).toEqual(['/authors/by-ids', '/books/by-author', '/books/by-ids', '/reviews/by-book']);

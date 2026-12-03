@@ -197,6 +197,41 @@ export class DownstreamUnreachable extends GraphQLError {
 }
 
 /**
+ * A non-2xx downstream status, as `DOWNSTREAM_ERROR` + `status`. WHY a
+ * subclass: a 3xx's resolved `Location` is the one value an operator needs to
+ * fix `REST_BASE_URL` (`npm run check-backend` names it), but it describes the
+ * backend's topology, so it must never reach a client. It lives in a private
+ * field behind a getter: not enumerable, so neither GraphQL serialization nor
+ * a `JSON.stringify` of the error can carry it.
+ */
+export class DownstreamHttpError extends GraphQLError {
+  readonly #location: string | null;
+
+  constructor(route: string, res: Response, location: string | null) {
+    super(`Downstream REST error ${res.status} ${res.statusText} for ${route}`, {
+      extensions: { code: 'DOWNSTREAM_ERROR', status: res.status },
+    });
+    this.#location = location;
+  }
+
+  /** The absolute redirect target of a 3xx, or `null` (not a 3xx, no or unparseable `Location`). */
+  get location(): string | null {
+    return this.#location;
+  }
+}
+
+/** Resolves a 3xx `Location` against the requested URL; `null` when there is none to report. */
+function redirectTarget(res: Response, requested: URL): string | null {
+  const raw = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+  if (raw === null) return null;
+  try {
+    return new URL(raw, requested).href;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The edge client hung up, so the gateway stopped spending downstream calls on
  * it. WHY a code of its own: operators must tell "the caller left" apart from a
  * real backend outage, so it is never `DOWNSTREAM_UNREACHABLE` or `_TIMEOUT`.
@@ -973,11 +1008,7 @@ export class RestClient {
     }
     onStatus?.(res.status);
 
-    if (!res.ok) {
-      throw new GraphQLError(`Downstream REST error ${res.status} ${res.statusText} for ${path}`, {
-        extensions: { code: 'DOWNSTREAM_ERROR', status: res.status },
-      });
-    }
+    if (!res.ok) throw new DownstreamHttpError(path, res, redirectTarget(res, url));
     return { status: res.status, text: await bodyText(path, this.timeoutMs, res, cancelled) };
   }
 

@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-134
+    lenses: integration-and-adoption, simplification-and-deletion
+    - Candidate A1 -- `check-backend` names where a redirecting `REST_BASE_URL` points and the base URL to set instead: the on-ramp for estates that iter-133's `redirect: 'manual'` just broke
+    - Candidate A2 -- `npm start` consults the shipped `onDownstreamCall` hook: `LOG_DOWNSTREAM_CALLS=json` writes one JSON line per downstream call to stderr (row 84)
+    - Candidate A3 -- The SDL contract is importable by consumers: `graphql-rest-gateway/types` (codegen output) and `graphql-rest-gateway/schema.graphql` subpath exports (row 114, widened)
+    - Candidate B1 -- One positive-integer rule: `maxBatchSize` and `maxDownstreamCalls` go through `options.ts` `assertPositiveInt`. Delete `server.ts`'s private `validateMaxBatchSize` and the duplicate boot-time `validateMaxDownstreamCalls` call (row 60)
+    - Candidate B2 -- One option-key table: derive `KNOWN_KEYS` from `OPTION_ENV` and delete `options.ts`'s second `Record<keyof GatewayOptions, true>` (row 130)
+    - Candidate B3 -- One single-flight registry: delete `DownstreamCache`'s private `fills` / `inFlight()` and build the gateway's one `InFlightCalls` whenever `coalesceInFlight || downstreamCacheTtlMs` (row 158)
+    winner: A1
+    ship: pending (not yet decided)
   iter-133
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- The gateway silently follows a REST backend's 3xx to any origin: forwarded headers, the review write body and a foreign body all cross. Send `redirect: 'manual'` and turn every 3xx into a typed `DOWNSTREAM_ERROR`
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- TypeScript consumers can import the SDL contract types: `graphql-rest-gateway/types` subpath exports the codegen output (row 114)
     - Candidate B3 -- `--help`/`-h` on both bins prints every environment variable and exit code, generated from `OPTION_ENV` + `FAMILY_ENV`, and exits 0 without booting (row 124)
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED 28f63c6
   iter-132
     lenses: new-capability, hardening/DX
     - Candidate A0 -- OPERATOR PIN 2026-12-01b: take test_iter78 (3 sites) and test_iter81 (6 + `ONE_HOP_MS`) off wall-clock `toBeLessThan` with iter-131's counting backend
@@ -991,4 +1001,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-99 scouted iterations
+100 scouted iterations

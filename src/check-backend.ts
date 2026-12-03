@@ -9,7 +9,12 @@ import {
   readRows as readContractRows,
   type RowSpec,
 } from './gateway/datasources/contract.js';
-import { DownstreamBadResponse, DownstreamUnreachable, RestClient } from './gateway/datasources/rest-client.js';
+import {
+  DownstreamBadResponse,
+  DownstreamHttpError,
+  DownstreamUnreachable,
+  RestClient,
+} from './gateway/datasources/rest-client.js';
 import type { AuthorRow, BookRow, ReviewRow } from './rest-backend/data.js';
 import { buildBackend } from './rest-backend/server.js';
 
@@ -32,6 +37,22 @@ export interface RouteResult {
   route: string;
   ok: boolean;
   problem: string | null;
+  /**
+   * Present only when the route failed on a 3xx with a parseable `Location`.
+   * WHY: the gateway never follows redirects, so an estate whose base URL
+   * redirects (http→https, a moved prefix) fails every query; this names the
+   * target and, when it can be derived, the `REST_BASE_URL` to set instead.
+   */
+  redirect?: Redirect;
+}
+
+/** A 3xx answer as check-backend reports it. */
+export interface Redirect {
+  status: number;
+  /** `Location`, resolved against the requested URL. */
+  location: string;
+  /** The target minus the route path, or `null` when its path does not end with the route. */
+  suggestedBaseUrl: string | null;
 }
 
 export interface CheckReport {
@@ -125,6 +146,33 @@ function describeError(thrown: unknown): string {
 }
 
 /**
+ * The base URL a redirect implies: if the target's path ends with the route
+ * path, what precedes it is the moved base. The query string is ignored, and a
+ * trailing `/` is dropped so the value reads like any other `REST_BASE_URL`.
+ */
+function suggestBaseUrl(location: string, route: string): string | null {
+  const target = new URL(location);
+  if (!target.pathname.endsWith(route)) return null;
+  return target.origin + target.pathname.slice(0, -route.length).replace(/\/+$/, '');
+}
+
+/** The failed-route verdict; a 3xx with a usable `Location` also names where it points. */
+function failure(route: ContractRoute, err: unknown): RouteResult {
+  const problem = describeError(err);
+  if (!(err instanceof DownstreamHttpError) || err.location === null) return { route, ok: false, problem };
+  const { location } = err;
+  const status = err.extensions.status as number;
+  const suggestedBaseUrl = suggestBaseUrl(location, route);
+  const advice = suggestedBaseUrl === null ? '' : `; set REST_BASE_URL to ${suggestedBaseUrl}`;
+  return {
+    route,
+    ok: false,
+    problem: `${problem}; redirected to ${location}, which the gateway never follows${advice}`,
+    redirect: { status, location, suggestedBaseUrl },
+  };
+}
+
+/**
  * Runs the contract routes in order against `baseUrl` (path prefix honoured via
  * the gateway's own `RestClient` join). Never throws: every failure, including
  * nothing listening, becomes a per-route problem, and routes whose seed ids are
@@ -141,7 +189,7 @@ export async function checkBackend(baseUrl: string): Promise<CheckReport> {
       routes.push({ route, ok: true, problem: null });
       return value;
     } catch (err) {
-      routes.push({ route, ok: false, problem: describeError(err) });
+      routes.push(failure(route, err));
       return undefined;
     }
   }
