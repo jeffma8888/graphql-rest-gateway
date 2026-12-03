@@ -1,6 +1,17 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-137
+    lenses: narrative-and-docs, new-capability
+    - Candidate A0 -- OPERATOR PIN 2026-12-03: the PORT '0' flake is an address-family shadow; fix the test probes (test-only, no src change)
+    - Candidate A1 -- `npm start` says `http://localhost:4000` but listens on every interface: document the real bind address and pin the prose to `server.address()`
+    - Candidate A2 -- README §6 "what a read costs" TTL table, checked row by row by a doc-test (row 174, re-proposed)
+    - Candidate B0 -- OPERATOR PIN 2026-12-03: fix the PORT '0' flake class in the test helpers (test-only, no src change)
+    - Candidate B1 -- Refetch a review by id: `Query.review(id: ID!): Review` and `Query.reviews(ids: [ID!]!): [Review]!` over one batched `GET /reviews/by-ids`
+    - Candidate B2 -- Pre-flight a query's price: an opt-in dry run returns `extensions.queryComplexity` and the admission verdict at 0 downstream calls
+    - Candidate B3 -- Search authors at the source: `authors(nameContains: String, first, after, …)` pushed down as `GET /authors?…&q=`
+    winner: A0
+    ship: pending (not yet decided)
   iter-136
     lenses: performance-and-throughput, narrative-and-docs
     - Candidate A1 -- A by-id TTL miss parses every cached list body: index each `ROW_SOURCES` entry's row ids at fill time, so `rowsFrom` costs a Set lookup per entry instead of a `JSON.parse`
@@ -10,7 +21,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Two tests pin contradictory costs for the same query: README §7 says the nested sample "costs **351**" (test_iter59 pins `\b351\b`) while the live gateway and test_iter71 say 356 (row 29)
     - Candidate B3 -- The coverage claim is 12 points low and test_iter17 enforces the stale figure: make vitest's `coverage.thresholds` the single source and have the README cite it
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED 83c434e
   iter-135
     lenses: performance-and-throughput
     - Candidate A1 -- Delete the validation→execute cache handshake: its fast path is never taken (`validation-cache.ts` get/set, both `-1` sentinels, server.ts's `cached` branch). `depthLimit` stays.
@@ -1021,4 +1032,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-102 scouted iterations
+103 scouted iterations

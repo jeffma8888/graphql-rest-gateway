@@ -106,9 +106,14 @@ async function freePort(): Promise<number> {
   });
 }
 
-/** True when nothing accepts a TCP connection on 127.0.0.1:port. */
+/**
+ * True when nothing accepts a TCP connection on localhost:port. The gateway
+ * would bind the `::` wildcard, so the probe dials `localhost` (::1 under the
+ * loopback-family setup): a foreign 127.0.0.1 bind on a freed port cannot
+ * answer for it.
+ */
 function portIsClosed(port: number): Promise<boolean> {
-  return fetch(`http://127.0.0.1:${port}/graphql`).then(
+  return fetch(`http://localhost:${port}/graphql`).then(
     () => false,
     () => true,
   );

@@ -84,8 +84,9 @@ async function boot(env: Record<string, string | undefined>): Promise<{ r: Runni
   return { r, logs, port: Number(new URL(r.url).port) };
 }
 
+/** CLI gateways listen on the `::` wildcard: dial `localhost` (::1 under the loopback-family setup), never 127.0.0.1. */
 async function gql(port: number, query: string): Promise<Body> {
-  const res = await fetch(`http://127.0.0.1:${port}/graphql`, {
+  const res = await fetch(`http://localhost:${port}/graphql`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({ query }),
@@ -95,7 +96,7 @@ async function gql(port: number, query: string): Promise<Body> {
 }
 
 async function readyz(port: number): Promise<{ status: number; text: string }> {
-  const res = await fetch(`http://127.0.0.1:${port}/readyz`);
+  const res = await fetch(`http://localhost:${port}/readyz`);
   return { status: res.status, text: await res.text() };
 }
 
@@ -111,7 +112,7 @@ async function freePort(): Promise<number> {
 }
 
 function portIsClosed(port: number): Promise<boolean> {
-  return fetch(`http://127.0.0.1:${port}/graphql`).then(
+  return fetch(`http://localhost:${port}/graphql`).then(
     () => false,
     () => true,
   );

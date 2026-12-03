@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -200,9 +199,16 @@ describe('EB4: probes stay at the root', () => {
 });
 
 type Reply = { status: number; headers: http.IncomingHttpHeaders; text: string };
-function send(port: number, method: string, path: string, headers: Record<string, string>, body?: string): Promise<Reply> {
+/**
+ * Raw request on a fresh connection to `origin` (the URL the server reported
+ * from listen). Dialling the server's own host, never a hard-coded address,
+ * keeps the socket on the family the listener owns.
+ */
+function send(origin: string, method: string, path: string, headers: Record<string, string>, body?: string): Promise<Reply> {
+  const { hostname, port } = new URL(origin);
+  const host = hostname.replace(/^\[(.*)\]$/, '$1'); // http.request wants a bare IPv6 literal
   return new Promise((ok, fail) => {
-    const req = http.request({ host: '127.0.0.1', port, method, path, headers, agent: false }, (res) => {
+    const req = http.request({ host, port, method, path, headers, agent: false }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => ok({ status: res.statusCode ?? 0, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
@@ -216,7 +222,7 @@ function send(port: number, method: string, path: string, headers: Record<string
 
 describe('EB5: Fastify { prefix: "/api" } mount of the README recipe', () => {
   let host: FastifyInstance;
-  let port: number;
+  let origin: string;
   let g: GatewayServer;
 
   beforeAll(async () => {
@@ -235,8 +241,7 @@ describe('EB5: Fastify { prefix: "/api" } mount of the README recipe', () => {
       },
       { prefix: '/api' },
     );
-    await host.listen({ port: 0, host: '127.0.0.1' });
-    port = (host.server.address() as AddressInfo).port;
+    origin = await host.listen({ port: 0, host: '127.0.0.1' });
   });
 
   afterAll(async () => {
@@ -247,7 +252,7 @@ describe('EB5: Fastify { prefix: "/api" } mount of the README recipe', () => {
 
   it('GET (JSON accept) /api/graphql over HTTP → 200 at 2 calls', async () => {
     await reset();
-    const r = await send(port, 'GET', `${EP}?query=${encodeURIComponent(Q)}`, { accept: 'application/json' });
+    const r = await send(origin, 'GET', `${EP}?query=${encodeURIComponent(Q)}`, { accept: 'application/json' });
     expect(r.status).toBe(200);
     expectQ(JSON.parse(r.text) as Body);
     expect(await calls()).toBe(2);
@@ -255,7 +260,7 @@ describe('EB5: Fastify { prefix: "/api" } mount of the README recipe', () => {
 
   it('SSE GET /api/graphql over HTTP → 200 event stream at 2 calls', async () => {
     await reset();
-    const r = await send(port, 'GET', `${EP}?query=${encodeURIComponent(Q)}`, { accept: 'text/event-stream' });
+    const r = await send(origin, 'GET', `${EP}?query=${encodeURIComponent(Q)}`, { accept: 'text/event-stream' });
     expect(r.status).toBe(200);
     expect(String(r.headers['content-type'])).toMatch(/^text\/event-stream/);
     expect(r.text).toContain('event: next');
@@ -266,7 +271,7 @@ describe('EB5: Fastify { prefix: "/api" } mount of the README recipe', () => {
   it('POST /api/graphql over HTTP → 200 at 2 calls', async () => {
     await reset();
     const r = await send(
-      port,
+      origin,
       'POST',
       EP,
       { 'content-type': 'application/json', accept: 'application/json' },
@@ -280,7 +285,7 @@ describe('EB5: Fastify { prefix: "/api" } mount of the README recipe', () => {
   it('after await gw.close(), /api/graphql → 503 with connection: close at 0 calls', async () => {
     await g.close();
     await reset();
-    const r = await send(port, 'GET', `${EP}?query=${encodeURIComponent(Q)}`, { accept: 'application/json' });
+    const r = await send(origin, 'GET', `${EP}?query=${encodeURIComponent(Q)}`, { accept: 'application/json' });
     expect(r.status).toBe(503);
     expect(String(r.headers['connection']).toLowerCase()).toBe('close');
     expect(await calls()).toBe(0);

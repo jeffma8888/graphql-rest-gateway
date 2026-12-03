@@ -144,14 +144,21 @@ async function listen(handler: http.RequestListener): Promise<{ port: number; cl
  * Raw HTTP POST on a FRESH connection (agent:false). `chunked` omits
  * content-length (transfer-encoding: chunked). Write errors after the reply
  * arrived (the server closed early) are tolerated; the reply is what counts.
+ * `host` defaults to 127.0.0.1 for this file's explicit-127.0.0.1 servers; a
+ * CLI gateway listens on the `::` wildcard, so its callers pass `localhost`
+ * (::1 under the loopback-family setup) or a foreign 127.0.0.1:P bind answers.
  */
-function rawPost(port: number, body: Buffer | string, opts: { chunked?: boolean; path?: string; headers?: Record<string, string> } = {}): Promise<Reply> {
+function rawPost(
+  port: number,
+  body: Buffer | string,
+  opts: { chunked?: boolean; path?: string; headers?: Record<string, string>; host?: string } = {},
+): Promise<Reply> {
   const buf = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
   return new Promise<Reply>((ok, fail) => {
     let got = false;
     const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json', ...(opts.headers ?? {}) };
     if (!opts.chunked) headers['content-length'] = String(buf.length);
-    const req = http.request({ host: '127.0.0.1', port, path: opts.path ?? '/graphql', method: 'POST', agent: false, headers }, (res) => {
+    const req = http.request({ host: opts.host ?? '127.0.0.1', port, path: opts.path ?? '/graphql', method: 'POST', agent: false, headers }, (res) => {
       got = true;
       const parts: Buffer[] = [];
       res.on('data', (d: Buffer) => parts.push(d));
@@ -591,6 +598,7 @@ describe('EB13: env MAX_REQUEST_BYTES', () => {
     expect((OPTION_ENV as Record<string, string | null>).maxRequestBytes).toBe('MAX_REQUEST_BYTES');
   });
 
+  /** The CLI listens on the `::` wildcard, so every call here dials `localhost`, never 127.0.0.1. */
   async function withCli<T>(v: string | undefined, fn: (r: Running, port: number) => Promise<T>): Promise<T> {
     const r = await (await loadStart())({ PORT: '0', MAX_REQUEST_BYTES: v }, () => {});
     try {
@@ -602,22 +610,22 @@ describe('EB13: env MAX_REQUEST_BYTES', () => {
 
   it('MAX_REQUEST_BYTES=2048 -> CAP 2048 (2049 is 413, 2048 is 200)', async () => {
     await withCli('2048', async (_r, port) => {
-      expect413(await rawPost(port, padded(ONE, 2049)), 2048);
-      expectOneAuthor(await rawPost(port, padded(ONE, 2048)));
+      expect413(await rawPost(port, padded(ONE, 2049), { host: 'localhost' }), 2048);
+      expectOneAuthor(await rawPost(port, padded(ONE, 2048), { host: 'localhost' }));
     });
   });
 
   it('MAX_REQUEST_BYTES=off -> no cap (2 MiB is 200)', async () => {
     await withCli('off', async (_r, port) => {
-      expectOneAuthor(await rawPost(port, padded(ONE, MiB2)));
+      expectOneAuthor(await rawPost(port, padded(ONE, MiB2), { host: 'localhost' }));
     });
   });
 
   for (const v of [undefined, '']) {
     it(`MAX_REQUEST_BYTES=${JSON.stringify(v)} -> default 1048576`, async () => {
       await withCli(v, async (_r, port) => {
-        expect413(await rawPost(port, padded(ONE, DEFAULT_CAP + 1)), DEFAULT_CAP);
-        expectOneAuthor(await rawPost(port, padded(ONE, DEFAULT_CAP)));
+        expect413(await rawPost(port, padded(ONE, DEFAULT_CAP + 1), { host: 'localhost' }), DEFAULT_CAP);
+        expectOneAuthor(await rawPost(port, padded(ONE, DEFAULT_CAP), { host: 'localhost' }));
       });
     });
   }

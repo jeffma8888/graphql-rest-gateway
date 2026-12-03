@@ -12,6 +12,7 @@ export default defineConfig({
   },
   test: {
     include: ['test/**/*.test.ts'],
+    setupFiles: ['test/setup/loopback-family.ts'],
     environment: 'node',
     globals: false,
     testTimeout: 15000,

@@ -194,3 +194,6 @@ Backend engineers migrating REST estates to a graph who need batching, paginatio
 | 172 | Delete the dead validation→execute cache handshake (`getValidationResult`/`setValidationResult`, both `-1` sentinels, server.ts `cached` branch): one validate leaves `depth: -1`, fast path never taken 4/4 (iter-135 scout A1) | planned | — |
 | 173 | TTL by-id miss indexes list bodies: each `ROW_SOURCES` entry keeps a row-id Set built once at fill, so `rowsFrom` parses only a body holding every id (miss at 1000 bodies: 1000 → 0 `JSON.parse`; iter-136 scout A1) | done | 136 |
 | 174 | README §6 "what a read costs" TTL table (repeat 0, 50 cold → 3, after write 1, detail 0/0) checked row-by-row by a doc-test (iter-136 scout B1) | planned | — |
+| 175 | Test harness pins client sockets to the wildcard's family (`setupFiles`: ipv6first + autoSelectFamily off; CLI-port helpers dial `localhost`), so a foreign `127.0.0.1:P` cannot shadow a PORT '0' gateway; test-only (OPERATOR 2026-12-03) | done | 137 |
+| 176 | `Query.review(id)` / `reviews(ids)` over one batched `GET /reviews/by-ids` (addReview's id becomes readable; iter-137 scout B1) | planned | — |
+| 177 | Document that `npm start` listens on all interfaces (`::`), README + `RunningGateway.url` TSDoc, doc-test against `server.address()` (iter-137 scout A1) | planned | — |

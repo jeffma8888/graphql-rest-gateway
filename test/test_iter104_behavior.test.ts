@@ -60,14 +60,16 @@ const SPAWN_ARG = new RegExp(`['"]${VCS}['"]`);
 const SPAWN_CMD = new RegExp('exec(File)?(Sync)?\\(\\s*[`\'"]' + VCS + '\\s');
 
 const T = 60_000;
+const SETUP = join('setup', 'loopback-family.ts');
 const sandboxes: string[] = [];
 
-/** A minimal repo copy that can run the guard: config + the two N+1 files, node_modules symlinked. */
+/** A minimal repo copy that can run the guard: config + setup file + the two N+1 files, node_modules symlinked. */
 function sandbox(mutate?: (oracle: string) => string): string {
   const dir = mkdtempSync(join(tmpdir(), 'gw-iter104-'));
   sandboxes.push(dir);
   for (const f of ['package.json', 'vitest.config.ts', 'tsconfig.json']) copyFileSync(join(ROOT, f), join(dir, f));
-  mkdirSync(join(dir, 'test'));
+  mkdirSync(join(dir, 'test', 'setup'), { recursive: true });
+  copyFileSync(join(TEST_DIR, SETUP), join(dir, 'test', SETUP)); // vitest.config.ts setupFiles needs it
   copyFileSync(join(TEST_DIR, GUARD), join(dir, 'test', GUARD));
   const oracle = readFileSync(join(TEST_DIR, ORACLE), 'utf8');
   const next = mutate ? mutate(oracle) : oracle;
