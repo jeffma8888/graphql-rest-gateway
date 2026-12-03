@@ -18,13 +18,15 @@ const REVIEWS_ROUTE = '/reviews';
  * WHY declared here: this module owns the write routes, and the shared TTL
  * cache reads this table on every sent write to clear only those routes'
  * bodies (matched by route template, never URL, so a base path prefix or a
- * split estate changes nothing). A new review changes only the by-book review
- * lists: no author or book row carries a review-derived field. A write route
+ * split estate changes nothing). A new review changes only the review bodies:
+ * the by-book lists gain a row, and a cached by-id body may hold the new id as
+ * a miss (a read-before-write probe), which must not outlive the write. No
+ * author or book row carries a review-derived field. A write route
  * missing here clears every cached body, so forgetting an entry costs calls,
  * never correctness.
  */
 export const WRITE_INVALIDATES: Readonly<Record<string, readonly string[]>> = {
-  [REVIEWS_ROUTE]: ['/reviews/by-book'],
+  [REVIEWS_ROUTE]: ['/reviews/by-book', '/reviews/by-ids'],
 };
 
 /** The `POST /reviews` body: a review row minus the id the backend assigns. */

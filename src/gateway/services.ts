@@ -298,9 +298,11 @@ export class ReviewService {
 
   /**
    * Validates, then sends the one `POST /reviews` (as `reviewer`, the
-   * authenticated caller). On success the book's `reviewsByBookId` key is
-   * cleared, so a later `Book.reviews` in this response re-reads and sees the
-   * new review (read-your-write); a rejected write leaves the cache as it was.
+   * authenticated caller). On success the book's `reviewsByBookId` key and
+   * the new id's `reviewById` key are cleared, so a later `Book.reviews` or
+   * `review(id)` in this response re-reads and sees the new review
+   * (read-your-write, even after an earlier miss on that id in a shared-loader
+   * HTTP batch); a rejected write leaves the cache as it was.
    */
   async addReview(reviewer: string, args: MutationAddReviewArgs): Promise<ReviewRow> {
     validateNewReview(args);
@@ -313,7 +315,12 @@ export class ReviewService {
       throw new GraphQLError(`Book ${bookId} not found`, { extensions: { code: 'NOT_FOUND', id: bookId } });
     }
     this.loaders.reviewsByBookId.clear(bookId);
+    this.loaders.reviewById.clear(row.id);
     return row;
+  }
+
+  getReview(id: string): Promise<ReviewRow | null> {
+    return this.loaders.reviewById.load(id);
   }
 
   /** Same contract as `BookService.prefetchBooksForAuthor`, for `Book.reviews`. */

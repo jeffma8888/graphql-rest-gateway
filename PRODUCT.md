@@ -195,5 +195,7 @@ Backend engineers migrating REST estates to a graph who need batching, paginatio
 | 173 | TTL by-id miss indexes list bodies: each `ROW_SOURCES` entry keeps a row-id Set built once at fill, so `rowsFrom` parses only a body holding every id (miss at 1000 bodies: 1000 → 0 `JSON.parse`; iter-136 scout A1) | done | 136 |
 | 174 | README §6 "what a read costs" TTL table (repeat 0, 50 cold → 3, after write 1, detail 0/0) checked row-by-row by a doc-test (iter-136 scout B1) | planned | — |
 | 175 | Test harness pins client sockets to the wildcard's family (`setupFiles`: ipv6first + autoSelectFamily off; CLI-port helpers dial `localhost`), so a foreign `127.0.0.1:P` cannot shadow a PORT '0' gateway; test-only (OPERATOR 2026-12-03) | done | 137 |
-| 176 | `Query.review(id)` / `reviews(ids)` over one batched `GET /reviews/by-ids` (addReview's id becomes readable; iter-137 scout B1) | planned | — |
+| 176 | `Query.review(id)` / `reviews(ids)` over one batched `GET /reviews/by-ids`: addReview's id readable; 15 ids = 1 call (NAIVE 15), max 100 ids, `/reviews/by-ids` by-key TTL route cleared by `POST /reviews` (iter-137/138 scout A1) | done | 138 |
 | 177 | Document that `npm start` listens on all interfaces (`::`), README + `RunningGateway.url` TSDoc, doc-test against `server.address()` (iter-137 scout A1) | planned | — |
+| 178 | `check-backend` + `/readyz` probe `/reviews/by-ids` (seeded from `/reviews/by-book`); a missing route on a legacy estate is reported, not fatal; `CONTRACT_ROUTES` 5 → 6 (iter-138 PM) | planned | — |
+| 179 | TTL answers `/reviews/by-ids` from fresh cached `/reviews/by-book` bodies (`ROW_SOURCES` entry; review detail after book detail 1 → 0) (iter-138 PM) | planned | — |

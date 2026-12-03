@@ -138,6 +138,18 @@ export type Query = {
    * ids per request; more is a BAD_ARGUMENT error before any downstream call.
    */
   books: Array<Maybe<Book>>;
+  /**
+   * Fetch a single review by id, e.g. the id `addReview` returned (batched via
+   * DataLoader under the hood). An unknown id is `null` plus a NOT_FOUND error.
+   */
+  review?: Maybe<Review>;
+  /**
+   * Bulk lookup: the reviews for `ids`, in the order given (a repeated id repeats
+   * its review). One batched downstream call for the whole list. An unknown id
+   * yields `null` at its index plus a NOT_FOUND error for that item. At most 100
+   * ids per request; more is a BAD_ARGUMENT error before any downstream call.
+   */
+  reviews: Array<Maybe<Review>>;
 };
 
 
@@ -160,6 +172,16 @@ export type QueryBookArgs = {
 
 
 export type QueryBooksArgs = {
+  ids: Array<Scalars['ID']['input']>;
+};
+
+
+export type QueryReviewArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type QueryReviewsArgs = {
   ids: Array<Scalars['ID']['input']>;
 };
 
@@ -351,6 +373,8 @@ export type QueryResolvers<ContextType = GatewayContext, ParentType extends Reso
   authors?: Resolver<ResolversTypes['AuthorConnection'], ParentType, ContextType, Partial<QueryAuthorsArgs>>;
   book?: Resolver<Maybe<ResolversTypes['Book']>, ParentType, ContextType, RequireFields<QueryBookArgs, 'id'>>;
   books?: Resolver<Array<Maybe<ResolversTypes['Book']>>, ParentType, ContextType, RequireFields<QueryBooksArgs, 'ids'>>;
+  review?: Resolver<Maybe<ResolversTypes['Review']>, ParentType, ContextType, RequireFields<QueryReviewArgs, 'id'>>;
+  reviews?: Resolver<Array<Maybe<ResolversTypes['Review']>>, ParentType, ContextType, RequireFields<QueryReviewsArgs, 'ids'>>;
 }>;
 
 export type ReviewResolvers<ContextType = GatewayContext, ParentType extends ResolversParentTypes['Review'] = ResolversParentTypes['Review']> = ResolversObject<{

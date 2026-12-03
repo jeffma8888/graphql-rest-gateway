@@ -69,7 +69,11 @@ export interface CheckIo {
 
 type Env = Record<string, string | undefined>;
 
-/** The routes the gateway's data sources call, in the order the check seeds them. */
+/**
+ * The read routes the pre-flight checks, in the order it seeds them. Not every
+ * route the data sources call: `/reviews/by-ids` (the `review`/`reviews`
+ * roots) is not probed yet, so a legacy estate without it still passes.
+ */
 export const CONTRACT_ROUTES = [
   '/authors',
   '/authors/by-ids',

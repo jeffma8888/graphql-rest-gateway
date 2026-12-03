@@ -50,7 +50,9 @@ export function buildBackend(opts: BackendOptions = {}): {
   // Per-instance lists: `POST /reviews` appends here, so a write is visible to
   // this backend only and never mutates the shared, exported REVIEWS seed.
   const reviewsByBookId = new Map<string, ReviewRow[]>();
+  const reviewById = new Map<string, ReviewRow>();
   for (const r of REVIEWS) {
+    reviewById.set(r.id, r);
     const list = reviewsByBookId.get(r.bookId);
     if (list) list.push(r);
     else reviewsByBookId.set(r.bookId, [r]);
@@ -134,6 +136,17 @@ export function buildBackend(opts: BackendOptions = {}): {
     return result;
   });
 
+  // Batch-by-id: GET /reviews/by-ids?ids=r1,r2 -> ReviewRow[] (unknown ids skipped)
+  app.get<{ Querystring: { ids?: string } }>('/reviews/by-ids', async (req) => {
+    const ids = parseIds(req.query.ids);
+    const result: ReviewRow[] = [];
+    for (const id of ids) {
+      const row = reviewById.get(id);
+      if (row) result.push(row);
+    }
+    return result;
+  });
+
   // Create: POST /reviews { bookId, rating, body, reviewer } -> 201 ReviewRow.
   // 400 for an off-contract body, 404 for an unknown book. The id is
   // `<bookId>-r<n>`, n being the book's review count after the append.
@@ -144,6 +157,7 @@ export function buildBackend(opts: BackendOptions = {}): {
     const list = reviewsByBookId.get(input.bookId) ?? [];
     const row: ReviewRow = { id: `${input.bookId}-r${list.length + 1}`, ...input };
     reviewsByBookId.set(input.bookId, [...list, row]);
+    reviewById.set(row.id, row);
     return reply.code(201).send(row);
   });
 

@@ -21,6 +21,22 @@ import { MAX_PAGE_SIZE } from './pagination/page-size.js';
  * `book.authorId`, already on the parent row, so the author's books load
  * starts in the same tick as the author load.
  */
+/**
+ * Refuses a bulk `ids` list longer than MAX_PAGE_SIZE. WHY shared: `books` and
+ * `reviews` promise the same cap and the same BAD_ARGUMENT shape, and it must
+ * run before any load so an oversized list costs 0 downstream calls.
+ */
+function assertIdsWithinCap(ids: ReadonlyArray<string>): void {
+  if (ids.length <= MAX_PAGE_SIZE) return;
+  throw new GraphQLError(`Argument \`ids\` accepts at most ${MAX_PAGE_SIZE} ids; received ${ids.length}.`, {
+    extensions: { code: 'BAD_ARGUMENT', argument: 'ids', max: MAX_PAGE_SIZE, received: ids.length },
+  });
+}
+
+function reviewNotFound(id: string): GraphQLError {
+  return new GraphQLError(`Review ${id} not found`, { extensions: { code: 'NOT_FOUND', id } });
+}
+
 export const resolvers: Resolvers = {
   // Roots that call `willResolveChild` must be listed in BY_ID_ROOTS (lookahead.ts).
   Query: {
@@ -51,20 +67,8 @@ export const resolvers: Resolvers = {
     // The prefetch runs AFTER the size refusal, so an oversized list still costs
     // 0 downstream calls; a missing id spends its speculative reviews call.
     books: (_parent, args, ctx, info) => {
-      if (args.ids.length > MAX_PAGE_SIZE) {
-        // Refused before any load, so an oversized list costs 0 downstream calls.
-        throw new GraphQLError(
-          `Argument \`ids\` accepts at most ${MAX_PAGE_SIZE} ids; received ${args.ids.length}.`,
-          {
-            extensions: {
-              code: 'BAD_ARGUMENT',
-              argument: 'ids',
-              max: MAX_PAGE_SIZE,
-              received: args.ids.length,
-            },
-          },
-        );
-      }
+      // Refused before any load, so an oversized list costs 0 downstream calls.
+      assertIdsWithinCap(args.ids);
       if (willResolveChild(info, 'reviews')) {
         for (const id of args.ids) ctx.services.review.prefetchReviewsForBook(id);
       }
@@ -77,6 +81,24 @@ export const resolvers: Resolvers = {
           throw new GraphQLError(`Book ${id} not found`, { extensions: { code: 'NOT_FOUND', id } });
         }
         return book;
+      });
+    },
+    // Not a BY_ID_ROOTS entry: no child edge of Review is keyed by the review
+    // id, so there is nothing to prefetch. Mixed with other roots it disables
+    // their prefetch (conservative: costs a serial hop, never a call).
+    review: async (_parent, args, ctx) => {
+      const review = await ctx.services.review.getReview(args.id);
+      if (!review) throw reviewNotFound(args.id);
+      return review;
+    },
+    // Same contract as `books(ids:)`: cap first, then one promise per item so a
+    // miss nulls only its slot (path ["reviews", i]); one batched, deduped call.
+    reviews: (_parent, args, ctx) => {
+      assertIdsWithinCap(args.ids);
+      return args.ids.map(async (id) => {
+        const review = await ctx.services.review.getReview(id);
+        if (!review) throw reviewNotFound(id);
+        return review;
       });
     },
   },

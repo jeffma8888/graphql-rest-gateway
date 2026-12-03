@@ -34,6 +34,7 @@ export interface Loaders {
   bookById: DataLoader<string, BookRow | null>;
   booksByAuthorId: DataLoader<string, BookRow[]>;
   reviewsByBookId: DataLoader<string, ReviewRow[]>;
+  reviewById: DataLoader<string, ReviewRow | null>;
 }
 
 function indexBy<T, K>(rows: ReadonlyArray<T>, key: (row: T) => K): Map<K, T> {
@@ -126,5 +127,11 @@ export function buildLoaders(ds: DataSources, options: LoaderOptions = BATCHED):
     return groupBy(bookIds, rows, (r) => r.bookId);
   }, options);
 
-  return { authorById, bookById, booksByAuthorId, reviewsByBookId };
+  const reviewById = new DataLoader<string, ReviewRow | null>(async (ids) => {
+    const rows = await fetchSendable(ids, (ok) => ds.review.reviewsByIds(ok));
+    const byId = indexBy(rows, (r) => r.id);
+    return ids.map((id) => (isSendableKey(id) ? byId.get(id) ?? null : null));
+  }, options);
+
+  return { authorById, bookById, booksByAuthorId, reviewsByBookId, reviewById };
 }

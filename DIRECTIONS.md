@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-138
+    lenses: new-capability, hardening/DX
+    - Candidate A1 -- Refetch a review by id: `Query.review(id: ID!): Review` / `Query.reviews(ids: [ID!]!): [Review]!` over one batched `GET /reviews/by-ids` (PRODUCT row 176)
+    - Candidate A2 -- Pre-flight a query's price: an opt-in dry run returns `extensions.queryComplexity` plus the admission verdict at 0 downstream calls, without running resolvers
+    - Candidate A3 -- `Query.viewer { id scopes }`: the caller can ask who the edge thinks it is, at 0 downstream calls (`null` when anonymous)
+    - Candidate B1 -- Write-path key parity: `addReview` refuses a `bookId` the read path already calls unsendable (`,`, empty, padded, over-length) at 0 calls, instead of spending a POST (row 108, narrowed)
+    - Candidate B2 -- `DOWNSTREAM_ERROR` stops echoing the backend's HTTP reason phrase to every GraphQL client: build the message from `STATUS_CODES[status]` (row 169)
+    - Candidate B3 -- Every edge refusal is browser-readable: the 413 `REQUEST_TOO_LARGE` carries the CORS headers the 200, the preflight and the 429 already carry (row 140, CORS half)
+    winner: A1
+    ship: pending (not yet decided)
   iter-137
     lenses: narrative-and-docs, new-capability
     - Candidate A0 -- OPERATOR PIN 2026-12-03: the PORT '0' flake is an address-family shadow; fix the test probes (test-only, no src change)
@@ -11,7 +21,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Pre-flight a query's price: an opt-in dry run returns `extensions.queryComplexity` and the admission verdict at 0 downstream calls
     - Candidate B3 -- Search authors at the source: `authors(nameContains: String, first, after, …)` pushed down as `GET /authors?…&q=`
     winner: A0
-    ship: pending (not yet decided)
+    ship: PUSHED 848e015
   iter-136
     lenses: performance-and-throughput, narrative-and-docs
     - Candidate A1 -- A by-id TTL miss parses every cached list body: index each `ROW_SOURCES` entry's row ids at fill time, so `rowsFrom` costs a Set lookup per entry instead of a `JSON.parse`
@@ -1032,4 +1042,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-103 scouted iterations
+104 scouted iterations

@@ -35,6 +35,7 @@ export const BY_KEY_ROUTES: Readonly<Record<string, ByKeyRoute>> = {
   '/books/by-ids': { param: 'ids', field: 'id' },
   '/books/by-author': { param: 'authorIds', field: 'authorId' },
   '/reviews/by-book': { param: 'bookIds', field: 'bookId' },
+  '/reviews/by-ids': { param: 'ids', field: 'id' },
 };
 
 /**
@@ -87,6 +88,10 @@ export class ReviewDataSource {
 
   reviewsByBookIds(bookIds: ReadonlyArray<string>): Promise<ReviewRow[]> {
     return this.client.get('/reviews/by-book', { bookIds }, reviewRows);
+  }
+
+  reviewsByIds(ids: ReadonlyArray<string>): Promise<ReviewRow[]> {
+    return this.client.get('/reviews/by-ids', { ids }, reviewRows);
   }
 }
 

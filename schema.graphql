@@ -46,6 +46,20 @@ type Query {
   ids per request; more is a BAD_ARGUMENT error before any downstream call.
   """
   books(ids: [ID!]!): [Book]!
+
+  """
+  Fetch a single review by id, e.g. the id `addReview` returned (batched via
+  DataLoader under the hood). An unknown id is `null` plus a NOT_FOUND error.
+  """
+  review(id: ID!): Review
+
+  """
+  Bulk lookup: the reviews for `ids`, in the order given (a repeated id repeats
+  its review). One batched downstream call for the whole list. An unknown id
+  yields `null` at its index plus a NOT_FOUND error for that item. At most 100
+  ids per request; more is a BAD_ARGUMENT error before any downstream call.
+  """
+  reviews(ids: [ID!]!): [Review]!
 }
 
 """
