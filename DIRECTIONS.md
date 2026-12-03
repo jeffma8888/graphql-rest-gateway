@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-135
+    lenses: performance-and-throughput
+    - Candidate A1 -- Delete the validation→execute cache handshake: its fast path is never taken (`validation-cache.ts` get/set, both `-1` sentinels, server.ts's `cached` branch). `depthLimit` stays.
+    - Candidate A2 -- One structural hop counter for the tests: collapse the 3 copies of `countingBackend` + `minHops` (test_iter76/78/81) and their 2 different hop rules into one `test/support/hops.ts`
+    - Candidate A3 -- One README test-count guard: delete the ~16 duplicate `it`s in 17 files that re-pin the badge / "N tests across M files" line, and keep test_iter104's equality guard
+    - Candidate B1 -- Cross-route TTL row coverage: book detail after the dashboard is served at 0 downstream calls instead of 2 (row 166)
+    - Candidate B2 -- Stale-while-revalidate: the first request after TTL expiry is answered from the expired entry while ONE background fill refreshes it (row 134)
+    - Candidate B3 -- Compress small GraphQL replies synchronously: cut the per-reply gzip penalty (~85 µs at 0 downstream calls) by skipping the zlib threadpool hop under a size bound
+    winner: B1
+    ship: pending (not yet decided)
   iter-134
     lenses: integration-and-adoption, simplification-and-deletion
     - Candidate A1 -- `check-backend` names where a redirecting `REST_BASE_URL` points and the base URL to set instead: the on-ramp for estates that iter-133's `redirect: 'manual'` just broke
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- One option-key table: derive `KNOWN_KEYS` from `OPTION_ENV` and delete `options.ts`'s second `Record<keyof GatewayOptions, true>` (row 130)
     - Candidate B3 -- One single-flight registry: delete `DownstreamCache`'s private `fills` / `inFlight()` and build the gateway's one `InFlightCalls` whenever `coalesceInFlight || downstreamCacheTtlMs` (row 158)
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED c4db534
   iter-133
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- The gateway silently follows a REST backend's 3xx to any origin: forwarded headers, the review write body and a foreign body all cross. Send `redirect: 'manual'` and turn every 3xx into a typed `DOWNSTREAM_ERROR`
@@ -1001,4 +1011,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-100 scouted iterations
+101 scouted iterations

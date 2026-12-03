@@ -158,7 +158,11 @@ export interface GatewayOptions {
    * `/reviews/by-book`) whose ids are a subset of the ids one fresh cached GET
    * of the same route, origin and forwarded headers sent is a hit too,
    * answered from that body filtered to its ids; a partial overlap is sent
-   * unchanged. Concurrent identical misses share one in-flight GET even with
+   * unchanged. Cross-route rows: an `/authors/by-ids` or `/books/by-ids` GET
+   * whose every id has a row in a fresh cached `/authors` page or
+   * `/books/by-author` body of the same origin and forwarded headers is a hit
+   * too, answered from those rows (list and by-id rows are assumed to share a
+   * shape, and a served row is as old as its list body). Concurrent identical misses share one in-flight GET even with
    * `coalesceInFlight` off (the sender counts it, joiners count 0), and a GET
    * started after a write never joins a fill sent before it, so a cold or
    * expiring burst sends once.

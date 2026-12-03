@@ -9,6 +9,9 @@ import { BENCHMARK_QUERY } from '../benchmark/benchmark';
  * `/books/by-ids`, `/books/by-author`, `/reviews/by-book`) whose ids are all
  * among the ids a fresh cached body of the same route, origin and forwarded
  * headers sent is answered from that body, filtered, at 0 downstream calls.
+ * Since iter-135 (row 166) a by-id read can also be answered from the rows of
+ * a cached `/authors` page or `/books/by-author` body, so the detail reads
+ * after SAMPLE are pinned at 0 calls here.
  *
  * Black-box: every case boots its own bundled `buildBackend` with an
  * `onRequest` hook logging `METHOD path` (and the full URL), excluding
@@ -139,13 +142,13 @@ describe('fixtures', () => {
 });
 
 describe('EB1: author detail after the dashboard', () => {
-  it('AUTHOR_DETAIL after SAMPLE makes exactly 1 call (GET /authors/by-ids), total 1, uncached data; repeat 0', async () => {
+  it('AUTHOR_DETAIL after SAMPLE makes 0 calls (iter-135: author row from the /authors page), total 0, uncached data; repeat 0', async () => {
     const { be, gw } = await setup();
     await sample(gw, be);
     const d = await run(gw, be, AUTHOR_DETAIL);
     expect(d.body.errors).toBeUndefined();
-    expect(d.calls).toEqual([AUTHORS_BY_IDS]);
-    expect(d.total).toBe(1);
+    expect(d.calls).toEqual([]);
+    expect(d.total).toBe(0);
     const ref = await uncached(be, AUTHOR_DETAIL);
     expect(ref.errors).toBeUndefined();
     expect(d.body.data).toEqual(ref.data);
@@ -159,14 +162,14 @@ describe('EB1: author detail after the dashboard', () => {
 });
 
 describe('EB2: book detail after the dashboard', () => {
-  it('BOOK_DETAIL after SAMPLE makes exactly 2 calls (books/by-ids + authors/by-ids), no reviews/by-book', async () => {
+  it('BOOK_DETAIL after SAMPLE makes 0 calls (iter-135: book and author rows from the list bodies), no reviews/by-book', async () => {
     const { be, gw } = await setup();
     await sample(gw, be);
     const d = await run(gw, be, BOOK_DETAIL);
     expect(d.body.errors).toBeUndefined();
-    expect(sorted(d.calls)).toEqual(sorted([BOOKS_BY_IDS, AUTHORS_BY_IDS]));
+    expect(d.calls).toEqual([]);
     expect(d.calls).not.toContain(REVIEWS_BY_BOOK);
-    expect(d.total).toBe(2);
+    expect(d.total).toBe(0);
     const ref = await uncached(be, BOOK_DETAIL);
     expect(ref.errors).toBeUndefined();
     expect(d.body.data).toEqual(ref.data);
@@ -246,20 +249,20 @@ describe('EB6: forwarded headers isolate subset hits', () => {
     expect(d.total).toBe(3);
   });
 
-  it('fresh gateway: SAMPLE with t1, then AUTHOR_DETAIL with t1 makes 1 call', async () => {
+  it('fresh gateway: SAMPLE with t1, then AUTHOR_DETAIL with t1 makes 0 calls', async () => {
     const { be, gw } = await setup(opts);
     await sample(gw, be, { 'x-tenant': 't1' });
     const d = await run(gw, be, AUTHOR_DETAIL, { 'x-tenant': 't1' });
     expect(d.body.errors).toBeUndefined();
-    expect(d.calls).toEqual([AUTHORS_BY_IDS]);
-    expect(d.total).toBe(1);
+    expect(d.calls).toEqual([]);
+    expect(d.total).toBe(0);
   });
 });
 
 describe('EB7: expiry (fake Date only)', () => {
   const T0 = new Date('2030-01-01T00:00:00.000Z').getTime();
 
-  it('AUTHOR_DETAIL at T0+500 makes 1 call', async () => {
+  it('AUTHOR_DETAIL at T0+500 makes 0 calls', async () => {
     const { be, gw } = await setup({ downstreamCacheTtlMs: 1000 });
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(T0);
@@ -267,7 +270,7 @@ describe('EB7: expiry (fake Date only)', () => {
     vi.setSystemTime(T0 + 500);
     const d = await run(gw, be, AUTHOR_DETAIL);
     expect(d.body.errors).toBeUndefined();
-    expect(d.calls).toEqual([AUTHORS_BY_IDS]);
+    expect(d.calls).toEqual([]);
   });
 
   it('fresh gateway: AUTHOR_DETAIL at T0+1001 makes 3 calls', async () => {
@@ -283,7 +286,7 @@ describe('EB7: expiry (fake Date only)', () => {
 });
 
 describe('EB8: writes still invalidate (row 147 holds)', () => {
-  it('after addReview, AUTHOR_DETAIL is authors/by-ids + reviews/by-book with the new review; SAMPLE then costs 1 by-book', async () => {
+  it('after addReview, AUTHOR_DETAIL is exactly reviews/by-book with the new review; SAMPLE then costs 1 by-book', async () => {
     const { be, gw } = await setup();
     await sample(gw, be);
     const w = await run(gw, be, WRITE, AUTH);
@@ -292,7 +295,7 @@ describe('EB8: writes still invalidate (row 147 holds)', () => {
 
     const d = await run(gw, be, AUTHOR_DETAIL);
     expect(d.body.errors).toBeUndefined();
-    expect(sorted(d.calls)).toEqual(sorted([AUTHORS_BY_IDS, REVIEWS_BY_BOOK]));
+    expect(d.calls).toEqual([REVIEWS_BY_BOOK]);
     const ref = await uncached(be, AUTHOR_DETAIL);
     expect(d.body.data).toEqual(ref.data);
     const b1 = d.body.data.author.books[0];
@@ -323,7 +326,7 @@ describe('EB9: off paths and accounting', () => {
     expect(sorted(d.calls)).toEqual(sorted([AUTHORS_BY_IDS, BOOKS_BY_AUTHOR, REVIEWS_BY_BOOK]));
   });
 
-  it('(c) onDownstreamCall: AUTHOR_DETAIL after SAMPLE fires exactly 1 event, route /authors/by-ids', async () => {
+  it('(c) onDownstreamCall: AUTHOR_DETAIL after SAMPLE fires exactly 0 events', async () => {
     const events: Array<{ route: string }> = [];
     const { be, gw } = await setup({ onDownstreamCall: (e: { route: string }) => events.push(e) } as Partial<GatewayOptions>);
     await sample(gw, be);
@@ -333,7 +336,7 @@ describe('EB9: off paths and accounting', () => {
     const d = await run(gw, be, AUTHOR_DETAIL);
     expect(d.body.errors).toBeUndefined();
     await sleep(20);
-    expect(events.slice(mark).map((e) => e.route)).toEqual(['/authors/by-ids']);
+    expect(events.slice(mark).map((e) => e.route)).toEqual([]);
   });
 
   it('(d) maxDownstreamCalls 1: the subset hit is not charged, so books(ids:[X]) { author } succeeds at 1 call', async () => {

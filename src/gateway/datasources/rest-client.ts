@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { ContractMismatch } from './contract.js';
-import { BY_KEY_ROUTES } from './index.js';
+import { BY_KEY_ROUTES, ROW_SOURCES } from './index.js';
 import { WRITE_INVALIDATES } from './writes.js';
 
 /**
@@ -486,6 +486,26 @@ export interface ByKeyRoute {
   readonly field: string;
 }
 
+/** A list route whose rows can answer a by-id route (`ROW_SOURCES`). */
+export interface RowSource {
+  /** The by-id route (a `BY_KEY_ROUTES` entry) its rows answer. */
+  readonly target: string;
+  /** The row field carrying each id. */
+  readonly field: string;
+  /** The key of the row array in a paged body; unset when the body is the array. */
+  readonly items?: string;
+}
+
+/**
+ * A cached list body's {@link RowSource} plus the scope a read of its target
+ * route must have: the target's coalescing key without the id list, so
+ * origin, base path and forwarded header values must all match.
+ */
+export interface ListRows {
+  scope: string;
+  source: RowSource;
+}
+
 /**
  * A by-key GET seen by the TTL cache: its coalescing key with the id list left
  * out (so method, origin, base path, route and forwarded headers must all
@@ -508,6 +528,8 @@ interface CachedBody extends SharedBody {
   route: string;
   /** Set for a by-key route: the scope and the SENT ids, so a subset read can be answered. */
   keyed?: { scope: string; ids: ReadonlySet<string> };
+  /** Set for a `ROW_SOURCES` list route, so a by-id read of its target can be answered. */
+  rows?: ListRows;
 }
 
 /**
@@ -529,6 +551,30 @@ function filterRows(text: string, field: string, ids: ReadonlySet<string>): stri
   );
 }
 
+/** `value[name]` when `value` is a non-null object, else undefined. */
+function fieldOf(value: unknown, name: string): unknown {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[name] : undefined;
+}
+
+/**
+ * The rows of a cached list body (`text`) for `ids`, one per requested id in
+ * the requested order (a by-id answer's shape), or undefined unless EVERY id
+ * has a row. WHY all-or-nothing: a list proves an id present, never absent,
+ * and a partial merge would split one by-id read into two answers.
+ */
+function pickRows(text: string, source: RowSource, ids: readonly string[]): string | undefined {
+  const body: unknown = JSON.parse(text);
+  const rows: unknown = source.items === undefined ? body : fieldOf(body, source.items);
+  if (!Array.isArray(rows)) return undefined;
+  const byId = new Map<string, unknown>();
+  for (const row of rows as unknown[]) {
+    const id = fieldOf(row, source.field);
+    if (typeof id === 'string' && !byId.has(id)) byId.set(id, row);
+  }
+  if (!ids.every((id) => byId.has(id))) return undefined;
+  return JSON.stringify(ids.map((id) => byId.get(id)));
+}
+
 /**
  * Per-gateway shared TTL cache of settled downstream GET bodies
  * (`downstreamCacheTtlMs`). WHY the coalescing key: an entry may only answer a
@@ -536,7 +582,11 @@ function filterRows(text: string, field: string, ids: ReadonlySet<string>): stri
  * forwarded credential never answers another's. The one widening: a by-key
  * GET (`BY_KEY_ROUTES`) whose ids are all among a fresh entry's sent ids, the
  * rest of its key equal, is answered from that body filtered to its ids
- * (`covering`). WHY the raw text and not the
+ * (`covering`). The cross-route widening: a by-id GET whose ids
+ * all have a row in a fresh `ROW_SOURCES` list body of the same scope is
+ * answered from those rows (`rowsFrom`), so detail after the dashboard costs 0
+ * calls; a served row is never older than the TTL of the body it came from.
+ * WHY the raw text and not the
  * parsed value: every hit is parsed and contract-read afresh, so no two
  * requests ever share (and could mutate) one object. WHY a hard entry cap,
  * oldest first: distinct keys (per-tenant headers, cursors) must not grow the
@@ -590,14 +640,36 @@ export class DownstreamCache {
   }
 
   /**
+   * A by-id answer built from the rows of a fresh `ROW_SOURCES` list body of
+   * the same scope that holds a row for every id of `read` (see `pickRows`);
+   * a stale source met on the way is dropped. WHY consulted last: an exact or
+   * same-route body is the backend's own by-id answer, a list row only an
+   * equal-shaped stand-in. Same linear scan bound as `covering`.
+   */
+  rowsFrom(read: KeyedRead): SharedBody | undefined {
+    const now = Date.now();
+    for (const [key, entry] of this.entries) {
+      if (entry.rows?.scope !== read.scope) continue;
+      if (now > entry.expires) {
+        this.entries.delete(key);
+        continue;
+      }
+      const text = pickRows(entry.text, entry.rows.source, read.ids);
+      if (text !== undefined) return { status: entry.status, text };
+    }
+    return undefined;
+  }
+
+  /**
    * A one-shot store for `key`, taken when the GET is sent and called only
    * once its body has passed the contract read. WHY it captures the
    * generation: a GET in flight across a write may carry pre-write data, so
    * if any clear happened meanwhile the body is not stored. `route` is
-   * recorded so a scoped clear can find the entry, and `keyed` (a by-key GET)
-   * so a later subset read can be answered from it.
+   * recorded so a scoped clear can find the entry, `keyed` (a by-key GET)
+   * so a later subset read can be answered from it, and `rows` (a list GET)
+   * so a later by-id read of its target can.
    */
-  filler(key: string, route: string, keyed?: KeyedRead): (body: SharedBody) => void {
+  filler(key: string, route: string, keyed?: KeyedRead, rows?: ListRows): (body: SharedBody) => void {
     const generation = this.generation;
     const subset = keyed && { scope: keyed.scope, ids: new Set(keyed.ids) };
     return (body) => {
@@ -608,7 +680,7 @@ export class DownstreamCache {
         const oldest = this.entries.keys().next();
         if (!oldest.done) this.entries.delete(oldest.value);
       }
-      this.entries.set(key, { status: body.status, text: body.text, expires: Date.now() + this.ttlMs, route, keyed: subset });
+      this.entries.set(key, { status: body.status, text: body.text, expires: Date.now() + this.ttlMs, route, keyed: subset, rows });
     };
   }
 
@@ -618,8 +690,9 @@ export class DownstreamCache {
   }
 
   /**
-   * Drops the entries read from `routes` (every entry when `routes` is
-   * undefined) and every in-flight fill: called when a write is sent and again
+   * Drops the entries read from `routes`, plus the list entries whose rows
+   * answer one of `routes` (WHY: a source must never answer a route a write
+   * cleared), or every entry when `routes` is undefined, and every in-flight fill: called when a write is sent and again
    * when it settles. WHY the generation bump and the new `fills` stay global
    * even when scoped: a fill does not know yet which entries a write changed
    * downstream, so dropping all of them is the conservative guard.
@@ -632,7 +705,7 @@ export class DownstreamCache {
       return;
     }
     for (const [key, entry] of this.entries) {
-      if (routes.includes(entry.route)) this.entries.delete(key);
+      if (routes.includes(entry.route) || (entry.rows && routes.includes(entry.rows.source.target))) this.entries.delete(key);
     }
   }
 }
@@ -804,13 +877,14 @@ export class RestClient {
     const url = this.buildUrl(path, params);
     const key = this.coalesceKey(url);
     const keyed = this.cache && this.keyedRead(path, params);
-    // A hit (exact, or a subset of a cached by-key body) or a join sends
-    // nothing, so it is neither budget-checked, counted nor reported.
-    const hit = this.cache?.get(key) ?? (keyed && this.cache?.covering(keyed));
+    // A hit (exact, a subset of a cached by-key body, or rows of a cached
+    // list body) or a join sends nothing, so it is neither budget-checked,
+    // counted nor reported.
+    const hit = this.cache?.get(key) ?? (keyed && (this.cache?.covering(keyed) ?? this.cache?.rowsFrom(keyed)));
     if (hit) return readBody(path, hit.status, hit.text, reader);
     const joined = registry.join(key);
     if (joined) return this.wait(joined, path, joined.result.then((body) => readBody(path, body.status, body.text, reader)));
-    const fill = this.cache?.filler(key, path, keyed);
+    const fill = this.cache?.filler(key, path, keyed, this.cache && this.listRows(path));
     this.checkBudget();
     this.track(path);
     return this.sendShared(registry, key, url, path, reader, fill);
@@ -901,6 +975,17 @@ export class RestClient {
     if (!route || !Array.isArray(ids)) return undefined;
     const scope = this.coalesceKey(this.buildUrl(path, { ...params, [route.param]: undefined }));
     return { scope, ids, field: route.field };
+  }
+
+  /**
+   * The {@link ListRows} of a GET to a `ROW_SOURCES` list route, else
+   * undefined. WHY the target's param-less URL as scope: it is exactly the
+   * scope `keyedRead` gives a by-id read of the target through this client.
+   */
+  private listRows(path: string): ListRows | undefined {
+    const source = Object.hasOwn(ROW_SOURCES, path) ? ROW_SOURCES[path] : undefined;
+    if (!source) return undefined;
+    return { scope: this.coalesceKey(this.buildUrl(source.target, undefined)), source };
   }
 
   /**
