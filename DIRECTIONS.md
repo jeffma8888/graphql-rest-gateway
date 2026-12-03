@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-136
+    lenses: performance-and-throughput, narrative-and-docs
+    - Candidate A1 -- A by-id TTL miss parses every cached list body: index each `ROW_SOURCES` entry's row ids at fill time, so `rowsFrom` costs a Set lookup per entry instead of a `JSON.parse`
+    - Candidate A2 -- Parse each TTL hit once: memoise the contract-read value per cache entry (deep-frozen) instead of re-running `JSON.parse` and the contract check on every hit
+    - Candidate A3 -- Brotli at pinned quality 5 for clients that accept it (row 101): SAMPLE goes over the wire as 403 B instead of 488 B gzip, and instead of 2082 B identity for a `br`-only client
+    - Candidate B1 -- The TTL cache's call-count promises are spread over 6 places and no test reads any of them: one §6 "what a read costs" table, checked by a doc-test that posts each row
+    - Candidate B2 -- Two tests pin contradictory costs for the same query: README §7 says the nested sample "costs **351**" (test_iter59 pins `\b351\b`) while the live gateway and test_iter71 say 356 (row 29)
+    - Candidate B3 -- The coverage claim is 12 points low and test_iter17 enforces the stale figure: make vitest's `coverage.thresholds` the single source and have the README cite it
+    winner: A1
+    ship: pending (not yet decided)
   iter-135
     lenses: performance-and-throughput
     - Candidate A1 -- Delete the validation→execute cache handshake: its fast path is never taken (`validation-cache.ts` get/set, both `-1` sentinels, server.ts's `cached` branch). `depthLimit` stays.
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Stale-while-revalidate: the first request after TTL expiry is answered from the expired entry while ONE background fill refreshes it (row 134)
     - Candidate B3 -- Compress small GraphQL replies synchronously: cut the per-reply gzip penalty (~85 µs at 0 downstream calls) by skipping the zlib threadpool hop under a size bound
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED 26cb49a
   iter-134
     lenses: integration-and-adoption, simplification-and-deletion
     - Candidate A1 -- `check-backend` names where a redirecting `REST_BASE_URL` points and the base URL to set instead: the on-ramp for estates that iter-133's `redirect: 'manual'` just broke
@@ -1011,4 +1021,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-101 scouted iterations
+102 scouted iterations

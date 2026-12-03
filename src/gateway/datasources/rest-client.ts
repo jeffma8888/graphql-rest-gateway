@@ -530,6 +530,8 @@ interface CachedBody extends SharedBody {
   keyed?: { scope: string; ids: ReadonlySet<string> };
   /** Set for a `ROW_SOURCES` list route, so a by-id read of its target can be answered. */
   rows?: ListRows;
+  /** For a `rows` entry: the ids that have a row in `text`, built once at fill time (`rowIdsOf`). */
+  rowIds?: ReadonlySet<string>;
 }
 
 /**
@@ -554,6 +556,30 @@ function filterRows(text: string, field: string, ids: ReadonlySet<string>): stri
 /** `value[name]` when `value` is a non-null object, else undefined. */
 function fieldOf(value: unknown, name: string): unknown {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[name] : undefined;
+}
+
+/**
+ * The ids that have a row in a list body (`text`), by the same rule as
+ * `pickRows` (string ids only), so "the set holds every id" equals "`pickRows`
+ * answers". WHY built at fill time: `rowsFrom` then parses only a body that
+ * covers the read instead of every same-scope body on each miss. Returns an
+ * empty set for a body that is not JSON or holds no row array, so it never answers.
+ */
+function rowIdsOf(text: string, source: RowSource): ReadonlySet<string> {
+  const ids = new Set<string>();
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return ids;
+  }
+  const rows: unknown = source.items === undefined ? body : fieldOf(body, source.items);
+  if (!Array.isArray(rows)) return ids;
+  for (const row of rows as unknown[]) {
+    const id = fieldOf(row, source.field);
+    if (typeof id === 'string') ids.add(id);
+  }
+  return ids;
 }
 
 /**
@@ -644,7 +670,9 @@ export class DownstreamCache {
    * the same scope that holds a row for every id of `read` (see `pickRows`);
    * a stale source met on the way is dropped. WHY consulted last: an exact or
    * same-route body is the backend's own by-id answer, a list row only an
-   * equal-shaped stand-in. Same linear scan bound as `covering`.
+   * equal-shaped stand-in. Same linear scan bound as `covering`, and each
+   * entry costs one Set check against its fill-time `rowIds`: only a body
+   * that covers every id of `read` is parsed.
    */
   rowsFrom(read: KeyedRead): SharedBody | undefined {
     const now = Date.now();
@@ -654,6 +682,8 @@ export class DownstreamCache {
         this.entries.delete(key);
         continue;
       }
+      const rowIds = entry.rowIds;
+      if (!rowIds || !read.ids.every((id) => rowIds.has(id))) continue;
       const text = pickRows(entry.text, entry.rows.source, read.ids);
       if (text !== undefined) return { status: entry.status, text };
     }
@@ -680,7 +710,7 @@ export class DownstreamCache {
         const oldest = this.entries.keys().next();
         if (!oldest.done) this.entries.delete(oldest.value);
       }
-      this.entries.set(key, { status: body.status, text: body.text, expires: Date.now() + this.ttlMs, route, keyed: subset, rows });
+      this.entries.set(key, { status: body.status, text: body.text, expires: Date.now() + this.ttlMs, route, keyed: subset, rows, rowIds: rows && rowIdsOf(body.text, rows.source) });
     };
   }
 

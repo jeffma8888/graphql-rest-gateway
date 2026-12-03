@@ -3,7 +3,7 @@
 > Schema-first GraphQL gateway that wraps REST backends and kills the N+1 problem with request-scoped DataLoader batching.
 
 [![CI](https://github.com/jeffma8888/graphql-rest-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/jeffma8888/graphql-rest-gateway/actions/workflows/ci.yml)
-![tests](https://img.shields.io/badge/tests-2716%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-2744%20passing-brightgreen)
 ![coverage](https://img.shields.io/badge/coverage-~86%25%20lines-green)
 ![node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)
 ![license](https://img.shields.io/badge/license-MIT-blue)
@@ -429,7 +429,7 @@ The `RestClient` and the REST backend both count calls; the backend exposes `GET
 
 ## 8. Testing
 
-`npm test` — 2716 tests across 100 files (Vitest), all green. The suite needs no git checkout, so it runs the same from a tarball or ZIP export:
+`npm test` — 2744 tests across 101 files (Vitest), all green. The suite needs no git checkout, so it runs the same from a tarball or ZIP export:
 
 - **Unit** — DataLoader batching/grouping/caching (`loaders.test.ts`), Relay cursor round-trip + pageInfo (`pagination.test.ts`), depth/complexity rules (`security.test.ts`), auth parsing + redaction (`auth.test.ts`).
 - **Integration** — full request through the real Yoga HTTP handler (`integration.test.ts`): nested query, cursor pagination across pages, depth rejection, complexity rejection, auth redaction.
@@ -494,6 +494,7 @@ The `RestClient` and the REST backend both count calls; the backend exposes `GET
 - **Downstream redirects are never followed** (`test_iter133_behavior.test.ts`): two in-process `node:http` stubs, a legacy backend that answers every call with a 301/302/303/307/308 pointing at a second, valid backend; reads, the `addReview` write, the `onDownstreamCall` hook, `/readyz`, `check-backend` and the TTL cache all see a typed `DOWNSTREAM_ERROR` with `extensions.status` set to the 3xx code, a same-origin redirect is refused too, and the redirect target receives 0 requests (so forwarded headers and write bodies stay put); a positive control proves the target itself is a valid backend.
 - **Pre-flight names the redirect target** (`test_iter134_behavior.test.ts`): a legacy `node:http` stub answers 301/302/303/307/308 with a `Location` pointing at the bundled backend; `checkBackend()`, the human and `--json` check-backend output name the resolved target and the `REST_BASE_URL` to set (path prefix and relative `Location` included, `null` when the target does not end with the route), re-running with that value passes 5/5, a missing or unparseable `Location` and a non-3xx keep today's text, and GraphQL errors, hook events and `/readyz` never see the target, at 1 legacy call and 0 target calls.
 - **Cross-route TTL rows** (`test_iter135_behavior.test.ts`): with `downstreamCacheTtlMs` on, book detail and author detail after the nested sample query cost 0 downstream calls (book detail was 2, author detail 1), a `books(ids:)` list with a repeat keeps its order and repeats at 0, a by-id read only partly covered by a cached list sends the full id lists, an id with no row is still fetched and stays `NOT_FOUND`, a different forwarded header value pays the full 3, an expired list body is not used, an `addReview` costs only `/reviews/by-book` on the next book detail, a cross-route hit fires no `onDownstreamCall` event, `coalesceInFlight` keeps it at 0, no-TTL and NAIVE keep 3, and every answer equals an uncached gateway's.
+- **Indexed TTL list rows** (`test_iter136_behavior.test.ts`): `JSON.parse` counts on `DownstreamCache` show a by-id miss against 1000 cached list bodies parses none of them, a hit parses exactly the one body holding every id and answers in the requested order, ids spread over two bodies stay a miss at 0 parses, the paged `/authors` source behaves the same, a list fill parses at most once and a plain or by-key fill never, scope, TTL expiry and scoped `clear` are unchanged, a malformed list body never answers or throws, and book detail after the sample query still costs 0 calls while an unknown id costs 1.
 - **Backend pre-flight** (`test_iter67_behavior.test.ts`): `npm run check-backend` against in-process `node:http` fakes that each break the REST contract one way (a deleted or retyped field per dataset key, a wrong join key, a wrapped list, a 404), plus exit codes and the bundled backend's teardown.
 - **The N+1 regression test** (`n-plus-1.test.ts`) — the most important artifact. It runs the same query in naive vs batched mode against the real backend and asserts the **exact** downstream call counts:
 
