@@ -23,7 +23,7 @@ import { checkBackend, runCheckBackend } from '../src/check-backend';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, '..');
 
-const ROUTES = ['/authors', '/authors/by-ids', '/books/by-author', '/books/by-ids', '/reviews/by-book'] as const;
+const ROUTES = ['/authors', '/authors/by-ids', '/books/by-author', '/books/by-ids', '/reviews/by-book', '/reviews/by-ids'] as const;
 type Route = (typeof ROUTES)[number];
 type Row = Record<string, unknown>;
 type Reply = { status?: number; raw?: string; body?: unknown };
@@ -60,6 +60,10 @@ function correctBody(route: Route, q: URLSearchParams): unknown {
     case '/reviews/by-book': {
       const ids = list('bookIds');
       return REVIEWS.filter((r) => ids.includes(r.bookId));
+    }
+    case '/reviews/by-ids': {
+      const ids = list('ids');
+      return REVIEWS.filter((r) => ids.includes(r.id));
     }
   }
 }
@@ -134,7 +138,7 @@ function mkIo(): Io {
   return { out, err, io: { out: (l) => out.push(l), err: (l) => err.push(l) } };
 }
 
-/** checkBackend plus the spec-wide invariants (5 routes, fixed order, never "Unexpected error."). */
+/** checkBackend plus the spec-wide invariants (6 routes, fixed order, never "Unexpected error."). */
 async function check(url: string): Promise<Report> {
   const rep = (await checkBackend(url)) as Report;
   expect(rep.routes.map((r) => r.route)).toEqual([...ROUTES]);
@@ -193,8 +197,8 @@ afterAll(async () => {
   await Promise.all(fakes.map((f) => f.close()));
 });
 
-describe('EB1: the bundled backend passes with exactly 5 downstream calls', () => {
-  it('ok, 5 routes in order, each ok/null, and stats.total grows by exactly 5 (1 per route)', async () => {
+describe('EB1: the bundled backend passes with exactly 6 downstream calls', () => {
+  it('ok, 6 routes in order, each ok/null, and stats.total grows by exactly 6 (1 per route)', async () => {
     const reset = await fetch(`${bundledUrl}/__stats/reset`, { method: 'POST' });
     expect(reset.ok).toBe(true);
     const rep = await check(bundledUrl);
@@ -204,7 +208,7 @@ describe('EB1: the bundled backend passes with exactly 5 downstream calls', () =
       total: number;
       byRoute: Record<string, number>;
     };
-    expect(stats.total).toBe(5);
+    expect(stats.total).toBe(6);
     expect(stats.byRoute).toEqual(Object.fromEntries(ROUTES.map((r) => [r, 1])));
   });
 
@@ -216,17 +220,19 @@ describe('EB1: the bundled backend passes with exactly 5 downstream calls', () =
 });
 
 describe('EB2: each call is seeded from the previous answer', () => {
-  it('exactly the 5 seeded requests, in order, with exactly the spec query keys', async () => {
+  it('exactly the 6 seeded requests, in order, with exactly the spec query keys', async () => {
     const f = await fake();
     await check(f.url);
     const authorIds = AUTHORS.slice(0, 10).map((a) => a.id);
     const books = BOOKS.filter((b) => authorIds.includes(b.authorId));
+    const reviews = REVIEWS.filter((r) => books.some((b) => b.id === r.bookId));
     expect(f.seen).toEqual([
       { path: '/authors', query: { offset: '0', limit: '10' } },
       { path: '/authors/by-ids', query: { ids: authorIds[0] } },
       { path: '/books/by-author', query: { authorIds: authorIds.join(',') } },
       { path: '/books/by-ids', query: { ids: first(books).id } },
       { path: '/reviews/by-book', query: { bookIds: books.map((b) => b.id).join(',') } },
+      { path: '/reviews/by-ids', query: { ids: first(reviews).id } },
     ]);
   });
 
@@ -241,12 +247,14 @@ describe('EB2: each call is seeded from the previous answer', () => {
     expect(rep.ok).toBe(true);
     const authorIds = AUTHORS.slice(0, 10).map((a) => a.id).reverse();
     const books = BOOKS.filter((b) => authorIds.includes(b.authorId)).reverse();
+    const reviews = REVIEWS.filter((r) => books.some((b) => b.id === r.bookId));
     expect(f.seen.map((s) => s.query)).toEqual([
       { offset: '0', limit: '10' },
       { ids: authorIds[0] },
       { authorIds: authorIds.join(',') },
       { ids: first(books).id },
       { bookIds: books.map((b) => b.id).join(',') },
+      { ids: first(reviews).id },
     ]);
   });
 });
@@ -408,11 +416,11 @@ describe('EB6: empty results', () => {
     expect(at(rep, '/reviews/by-book')).toEqual({ route: '/reviews/by-book', ok: true, problem: null });
   });
 
-  it('when /authors fails, all 4 later routes are skipped and the array still has 5 entries', async () => {
+  it('when /authors fails, all 5 later routes are skipped and the array still has 6 entries', async () => {
     const f = await fake({ '/authors': () => ({ status: 500, body: { error: 'boom' } }) });
     const rep = await check(f.url);
     expect(rep.ok).toBe(false);
-    expect(rep.routes.length).toBe(5);
+    expect(rep.routes.length).toBe(6);
     expect(at(rep, '/authors').ok).toBe(false);
     expect(at(rep, '/authors').problem).not.toMatch(/^skipped/);
     for (const r of ROUTES.slice(1)) {
@@ -455,14 +463,14 @@ describe('EB7: transport failures stay per route', () => {
 });
 
 describe('EB8: a REST_BASE_URL path prefix is honoured', () => {
-  it.each(['/api/v1', '/api/v1/'])('prefix %j passes all 5 routes (API and CLI)', async (suffix) => {
+  it.each(['/api/v1', '/api/v1/'])('prefix %j passes all 6 routes (API and CLI)', async (suffix) => {
     const f = await fake({}, '/api/v1');
     const rep = await check(f.url + suffix);
     expect(rep.ok).toBe(true);
     expect(f.seen.map((s) => s.path)).toEqual(ROUTES.map((r) => '/api/v1' + r));
     const { io, out } = mkIo();
     await expect(runCheckBackend([], { REST_BASE_URL: f.url + suffix }, io)).resolves.toBe(0);
-    expect(out[out.length - 1]).toBe('5/5 routes match the REST contract');
+    expect(out[out.length - 1]).toBe('6/6 routes match the REST contract');
   });
 
   it('without the prefix /authors fails with 404', async () => {
@@ -478,11 +486,11 @@ describe('EB8: a REST_BASE_URL path prefix is honoured', () => {
 describe('EB9: human output', () => {
   const routeLines = (out: string[]): string[] => out.filter((l) => /^(PASS|FAIL) /.test(l));
 
-  it('bundled (REST_BASE_URL unset): 5 PASS lines in order, then 5/5, resolves 0', async () => {
+  it('bundled (REST_BASE_URL unset): 6 PASS lines in order, then 6/6, resolves 0', async () => {
     const { io, out } = mkIo();
     await expect(runCheckBackend([], {}, io)).resolves.toBe(0);
     expect(routeLines(out)).toEqual(ROUTES.map((r) => expect.stringMatching(new RegExp(`^PASS ${r}(\\s|$)`))));
-    expect(out[out.length - 1]).toBe('5/5 routes match the REST contract');
+    expect(out[out.length - 1]).toBe('6/6 routes match the REST contract');
   });
 
   it('the bundled backend is closed afterwards (follow-up fetch to its URL fails)', async () => {
@@ -494,7 +502,7 @@ describe('EB9: human output', () => {
     await expect(fetch(`${doc.baseUrl.replace(/\/$/, '')}/authors?offset=0&limit=1`)).rejects.toThrow();
   });
 
-  it('with FAILs: resolves 1, FAIL lines carry the problem, count line shows 3/5', async () => {
+  it('with FAILs: resolves 1, FAIL lines carry the problem, count line shows 3/6', async () => {
     const hooks: Partial<Record<Route, Hook>> = {
       '/books/by-ids': () => ({ status: 404, body: {} }),
       '/reviews/by-book': () => ({ status: 404, body: {} }),
@@ -504,13 +512,13 @@ describe('EB9: human output', () => {
     const { io, out } = mkIo();
     await expect(runCheckBackend([], { REST_BASE_URL: f.url }, io)).resolves.toBe(1);
     const lines = routeLines(out);
-    expect(lines.length).toBe(5);
+    expect(lines.length).toBe(6);
     rep.routes.forEach((r, i) => {
       expect(String(lines[i]).startsWith(`${r.ok ? 'PASS' : 'FAIL'} ${r.route}`)).toBe(true);
       if (!r.ok) expect(String(lines[i])).toContain(r.problem as string);
     });
-    expect(lines.map((l) => l.slice(0, 4))).toEqual(['PASS', 'PASS', 'PASS', 'FAIL', 'FAIL']);
-    expect(out[out.length - 1]).toBe('3/5 routes match the REST contract');
+    expect(lines.map((l) => l.slice(0, 4))).toEqual(['PASS', 'PASS', 'PASS', 'FAIL', 'FAIL', 'FAIL']);
+    expect(out[out.length - 1]).toBe('3/6 routes match the REST contract');
   });
 });
 
@@ -640,21 +648,17 @@ describe('EB13: script and drift guards', () => {
     expect(lines.length).toBeLessThanOrEqual(25);
   });
 
-  it('one spawned `npm run check-backend` with REST_BASE_URL unset exits 0 and prints 5/5', { timeout: 30_000 }, async () => {
+  it('one spawned `npm run check-backend` with REST_BASE_URL unset exits 0 and prints 6/6', { timeout: 30_000 }, async () => {
     const r = await spawned;
     expect(r.stderr).not.toContain('Error');
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain('5/5 routes match the REST contract');
-    expect(r.stdout.match(/^PASS /gm)?.length).toBe(5);
+    expect(r.stdout).toContain('6/6 routes match the REST contract');
+    expect(r.stdout.match(/^PASS /gm)?.length).toBe(6);
   });
 
   it("the checker's route list equals the route literals in src/gateway/datasources/index.ts", async () => {
     const src = readFileSync(resolve(root, 'src/gateway/datasources/index.ts'), 'utf8');
     const literals = new Set([...src.matchAll(/['"`](\/[A-Za-z][\w-]*(?:\/[\w-]+)*)/g)].map((m) => m[1]));
-    // Re-pinned iter-138: `/reviews/by-ids` (review/reviews roots) is a read
-    // route the checker does not probe yet (PRODUCT row 178). Only that one
-    // route is exempt; any other new route literal still fails this guard.
-    expect(literals.delete('/reviews/by-ids')).toBe(true);
     expect(literals.size).toBeGreaterThan(0);
     const rep = await check(bundledUrl);
     expect(new Set(rep.routes.map((r) => r.route))).toEqual(literals);

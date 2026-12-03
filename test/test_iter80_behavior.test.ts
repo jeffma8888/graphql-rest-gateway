@@ -414,13 +414,13 @@ describe('EB8 the gateway rejects any argument with exit 2', () => {
 });
 
 describe('EB9 installed check-backend --json against the bundled backend', () => {
-  it('exit 0, one JSON document, backend "bundled", ok true, 5 routes (direct .bin file)', { timeout: T }, async () => {
+  it('exit 0, one JSON document, backend "bundled", ok true, 6 routes (direct .bin file)', { timeout: T }, async () => {
     const r = got('eb9:bin');
     expect(r.code, r.stderr).toBe(0);
     const doc = JSON.parse(r.stdout);
     expect(doc.backend).toBe('bundled');
     expect(doc.ok).toBe(true);
-    expect(doc.routes.length).toBe(5);
+    expect(doc.routes.length).toBe(6);
     for (const route of doc.routes) expect(route.ok).toBe(true);
   });
 
@@ -430,7 +430,7 @@ describe('EB9 installed check-backend --json against the bundled backend', () =>
     const doc = JSON.parse(r.stdout);
     expect(doc.backend).toBe('bundled');
     expect(doc.ok).toBe(true);
-    expect(doc.routes.length).toBe(5);
+    expect(doc.routes.length).toBe(6);
   });
 });
 
@@ -444,7 +444,7 @@ describe('EB10 installed check-backend error exits', () => {
   it('REST_BASE_URL on a port nothing listens on → exit 1', { timeout: T }, async () => {
     const r = got('eb10:down');
     expect(r.code).toBe(1);
-    expect(r.stdout).toMatch(/0\/5 routes match/);
+    expect(r.stdout).toMatch(/0\/6 routes match/);
   });
 });
 

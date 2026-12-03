@@ -358,7 +358,7 @@ describe('EB13 - the bundled backend is unaffected (N+1 counts)', () => {
 
 // ---------- EB14 ----------
 describe('EB14 - check-backend wording unchanged', () => {
-  it('html 200 on /authors -> ok:false, "response body is not valid JSON...", 4 routes skipped', async () => {
+  it('html 200 on /authors -> ok:false, "response body is not valid JSON...", 5 routes skipped', async () => {
     bad = { route: '/authors', body: '<html>', contentType: 'text/html' };
     try {
       const rep = (await checkBackend(stubUrl)) as {
@@ -372,12 +372,13 @@ describe('EB14 - check-backend wording unchanged', () => {
         '/books/by-author',
         '/books/by-ids',
         '/reviews/by-book',
+        '/reviews/by-ids',
       ]);
       const [authors, ...rest] = rep.routes;
       expect(authors?.ok).toBe(false);
       expect(authors?.problem?.startsWith('response body is not valid JSON'), authors?.problem ?? '').toBe(true);
       expect(authors?.problem).not.toContain('Downstream REST response');
-      expect(rest).toHaveLength(4);
+      expect(rest).toHaveLength(5);
       for (const r of rest) expect(r.problem).toBe('skipped: needs a passing /authors');
     } finally {
       bad = null;

@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-139
+    lenses: hardening/DX, integration-and-adoption
+    - Candidate A1 -- `check-backend` passes an estate whose `/reviews/by-ids` is missing or mis-keyed, and every `Query.review` then fails: probe the 6th route, seeded from `/reviews/by-book` (row 178)
+    - Candidate A2 -- Write-path key parity: `addReview` refuses a `bookId` that every read already calls unsendable, at 0 calls instead of 1 POST (row 108, narrowed)
+    - Candidate A3 -- `DOWNSTREAM_ERROR` stops echoing the backend's HTTP reason phrase to every client: build the message from `STATUS_CODES[status]` (row 169)
+    - Candidate B1 -- The package entry exports `checkBackend` (plus the `CheckReport`/`RouteResult` types), so a programmatic `createGateway` user can pre-flight their backend from their own boot or CI without spawning the bin
+    - Candidate B2 -- `npm start` can turn on the shipped per-caller rate limit: `RATE_LIMIT=<max>/<windowMs>` → `rateLimit`, fail-fast and naming the variable (row 161)
+    - Candidate B3 -- TypeScript consumers can import the SDL contract types: a `graphql-rest-gateway/types` subpath exports the codegen output that is already built and published but blocked by the `exports` map (row 114)
+    winner: A1
+    ship: pending (not yet decided)
   iter-138
     lenses: new-capability, hardening/DX
     - Candidate A1 -- Refetch a review by id: `Query.review(id: ID!): Review` / `Query.reviews(ids: [ID!]!): [Review]!` over one batched `GET /reviews/by-ids` (PRODUCT row 176)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- `DOWNSTREAM_ERROR` stops echoing the backend's HTTP reason phrase to every GraphQL client: build the message from `STATUS_CODES[status]` (row 169)
     - Candidate B3 -- Every edge refusal is browser-readable: the 413 `REQUEST_TOO_LARGE` carries the CORS headers the 200, the preflight and the 429 already carry (row 140, CORS half)
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED 4884027
   iter-137
     lenses: narrative-and-docs, new-capability
     - Candidate A0 -- OPERATOR PIN 2026-12-03: the PORT '0' flake is an address-family shadow; fix the test probes (test-only, no src change)
@@ -1042,4 +1052,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-104 scouted iterations
+105 scouted iterations

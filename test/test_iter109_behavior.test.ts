@@ -434,7 +434,7 @@ describe('B10 - unchanged paths without userinfo', () => {
     expect(logs[0]).toBe(`REST backend (external): ${ext}`);
   });
 
-  it('check-backend against the live bundled backend: 5/5 PASS, exit 0, output as before', async () => {
+  it('check-backend against the live bundled backend: 6/6 PASS, exit 0, output as before', async () => {
     const out: string[] = [];
     const err: string[] = [];
     const url = `${backendUrl}/`;
@@ -446,7 +446,8 @@ describe('B10 - unchanged paths without userinfo', () => {
       'PASS /books/by-author',
       'PASS /books/by-ids',
       'PASS /reviews/by-book',
-      '5/5 routes match the REST contract',
+      'PASS /reviews/by-ids',
+      '6/6 routes match the REST contract',
     ]);
     expect(err).toEqual([]);
   });

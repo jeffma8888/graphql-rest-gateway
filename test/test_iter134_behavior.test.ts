@@ -20,7 +20,7 @@ import { buildBackend } from '../src/rest-backend/server';
 const REDIRECTS = [301, 302, 303, 307, 308] as const;
 const PAGE = '/authors?offset=0&limit=10';
 const SKIPPED = 'skipped: needs a passing /authors';
-const LATER_ROUTES = ['/authors/by-ids', '/books/by-author', '/books/by-ids', '/reviews/by-book'];
+const LATER_ROUTES = ['/authors/by-ids', '/books/by-author', '/books/by-ids', '/reviews/by-book', '/reviews/by-ids'];
 
 let foreign: FastifyInstance;
 let legacy: Server;
@@ -110,7 +110,7 @@ describe('EB1 - checkBackend report object names the redirect', () => {
       status = s;
       const rep = await checkBackend(G);
       expect(rep.ok).toBe(false);
-      expect(rep.routes).toHaveLength(5);
+      expect(rep.routes).toHaveLength(6);
       expect(rep.routes[0]).toEqual(expectedRoute0(s, F + PAGE, F));
       expectSkippedRest(rep.routes as unknown as Array<Record<string, unknown>>);
       expect(legacyHits).toBe(1);
@@ -129,7 +129,7 @@ describe('EB2 - human CLI output', () => {
       `Checking ${G} -- REST_BASE_URL`,
       `FAIL /authors -- ${expectedRoute0(301, F + PAGE, F).problem}`,
       ...LATER_ROUTES.map((r) => `FAIL ${r} -- ${SKIPPED}`),
-      '0/5 routes match the REST contract',
+      '0/6 routes match the REST contract',
     ]);
     expect(legacyHits).toBe(1);
     expect(foreignHits).toBe(0);
@@ -152,7 +152,7 @@ describe('EB3 - --json CLI output', () => {
     expect(body.backend).toBe('external');
     expect(body.ok).toBe(false);
     expect(body.routes[0]).toEqual(expectedRoute0(308, F + PAGE, F));
-    expect(body.routes).toHaveLength(5);
+    expect(body.routes).toHaveLength(6);
     for (const r of body.routes.slice(1)) expect(Object.prototype.hasOwnProperty.call(r, 'redirect')).toBe(false);
     expect(legacyHits).toBe(1);
     expect(foreignHits).toBe(0);
@@ -160,7 +160,7 @@ describe('EB3 - --json CLI output', () => {
 });
 
 describe('EB4 - end-to-end on-ramp: the suggested base passes', () => {
-  it('re-running with redirect.suggestedBaseUrl exits 0 with 5/5', async () => {
+  it('re-running with redirect.suggestedBaseUrl exits 0 with 6/6', async () => {
     const { body } = await runJson308();
     const suggested = body.routes[0].redirect.suggestedBaseUrl as string;
     expect(suggested).toBe(F);
@@ -168,9 +168,9 @@ describe('EB4 - end-to-end on-ramp: the suggested base passes', () => {
     foreignHits = 0;
     const { io, out } = mkIo();
     await expect(runCheckBackend([], { REST_BASE_URL: suggested }, io)).resolves.toBe(0);
-    expect(out[out.length - 1]).toBe('5/5 routes match the REST contract');
+    expect(out[out.length - 1]).toBe('6/6 routes match the REST contract');
     expect(legacyHits).toBe(0);
-    expect(foreignHits).toBe(5);
+    expect(foreignHits).toBe(6);
   });
 });
 
@@ -304,10 +304,10 @@ describe('EB10 - call counts: one legacy call, zero foreign, then stop', () => {
     });
   }
 
-  it('fixture control: FOREIGN counts hits (a direct check costs exactly 5)', async () => {
+  it('fixture control: FOREIGN counts hits (a direct check costs exactly 6)', async () => {
     const rep = await checkBackend(F);
     expect(rep.ok).toBe(true);
-    expect(foreignHits).toBe(5);
+    expect(foreignHits).toBe(6);
     expect(legacyHits).toBe(0);
   });
 });

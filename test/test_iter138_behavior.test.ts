@@ -527,14 +527,15 @@ describe('EB11 - nothing else moves', () => {
     expect(r.calls).toContain('GET /reviews/by-book');
   });
 
-  it('check-backend still reports 5/5 routes against the bundled backend and never probes /reviews/by-ids', async () => {
+  // Re-pinned iter-139 (row 178): check-backend now probes /reviews/by-ids as its 6th route.
+  it('check-backend reports 6/6 routes against the bundled backend and probes /reviews/by-ids exactly once', async () => {
     const be = await backend();
     const out: string[] = [];
     const err: string[] = [];
     const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
     await expect(runCheckBackend([], { REST_BASE_URL: be.url }, io)).resolves.toBe(0);
-    expect(out[out.length - 1]).toBe('5/5 routes match the REST contract');
-    expect(be.log).not.toContain(REVIEWS_BY_IDS);
+    expect(out[out.length - 1]).toBe('6/6 routes match the REST contract');
+    expect(be.log.filter((l) => l === REVIEWS_BY_IDS)).toHaveLength(1);
   });
 
   it('/readyz is ready and sends only /authors (no /reviews/by-ids)', async () => {

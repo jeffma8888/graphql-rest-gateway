@@ -262,7 +262,7 @@ describe('EB6 - /readyz is unready on a redirecting backend', () => {
 
 // ---------- EB7 ----------
 describe('EB7 - check-backend fails pre-flight', () => {
-  it('302: ok false, /authors names the 302, 4 routes skipped; legacy 1, foreign 0', async () => {
+  it('302: ok false, /authors names the 302, 5 routes skipped; legacy 1, foreign 0', async () => {
     status = 302;
     const rep = await checkBackend(legacyUrl);
     expect(rep.ok).toBe(false);
@@ -275,7 +275,7 @@ describe('EB7 - check-backend fails pre-flight', () => {
       redirect: { status: 302, location, suggestedBaseUrl: foreignUrl },
     });
     const rest = rep.routes.slice(1);
-    expect(rest.map((r) => r.route)).toEqual(['/authors/by-ids', '/books/by-author', '/books/by-ids', '/reviews/by-book']);
+    expect(rest.map((r) => r.route)).toEqual(['/authors/by-ids', '/books/by-author', '/books/by-ids', '/reviews/by-book', '/reviews/by-ids']);
     for (const r of rest) {
       expect(r.ok).toBe(false);
       expect(r.problem).toBe('skipped: needs a passing /authors');

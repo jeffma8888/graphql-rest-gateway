@@ -70,9 +70,9 @@ export interface CheckIo {
 type Env = Record<string, string | undefined>;
 
 /**
- * The read routes the pre-flight checks, in the order it seeds them. Not every
- * route the data sources call: `/reviews/by-ids` (the `review`/`reviews`
- * roots) is not probed yet, so a legacy estate without it still passes.
+ * The read routes the pre-flight checks, in the order it seeds them: every
+ * route the gateway's data sources read, so a backend that would break any
+ * shipped root (including `review`/`reviews` over `/reviews/by-ids`) FAILs here.
  */
 export const CONTRACT_ROUTES = [
   '/authors',
@@ -80,6 +80,7 @@ export const CONTRACT_ROUTES = [
   '/books/by-author',
   '/books/by-ids',
   '/reviews/by-book',
+  '/reviews/by-ids',
 ] as const;
 
 type ContractRoute = (typeof CONTRACT_ROUTES)[number];
@@ -88,6 +89,13 @@ type ContractRoute = (typeof CONTRACT_ROUTES)[number];
 const CHECK_TIMEOUT_MS = 5000;
 /** Page size for the seeding `/authors` call; one page is enough to exercise every join. */
 const SEED_LIMIT = 10;
+/**
+ * The id `/reviews/by-ids` is probed with when `/reviews/by-book` returned no
+ * rows. WHY: an estate with no reviews is legal, but the route must still exist
+ * and answer an array, so it is called with an id no real review is expected
+ * to have and only the shape is checked.
+ */
+const SENTINEL_REVIEW_ID = 'check-backend-probe';
 
 /** The shared row reader, with values echoed: this report goes to the backend's owner. */
 function readRows<R>(body: unknown, spec: RowSpec<R>): R[] {
@@ -208,7 +216,7 @@ export async function checkBackend(baseUrl: string): Promise<CheckReport> {
     seedAuthorIds,
   );
   if (authorIds === undefined) {
-    skip('/authors', '/authors/by-ids', '/books/by-author', '/books/by-ids', '/reviews/by-book');
+    skip('/authors', '/authors/by-ids', '/books/by-author', '/books/by-ids', '/reviews/by-book', '/reviews/by-ids');
     return report();
   }
   const firstAuthor = authorIds[0] as string;
@@ -225,7 +233,7 @@ export async function checkBackend(baseUrl: string): Promise<CheckReport> {
     return unique(rows.map((row) => row.id));
   });
   if (bookIds === undefined) {
-    skip('/books/by-author', '/books/by-ids', '/reviews/by-book');
+    skip('/books/by-author', '/books/by-ids', '/reviews/by-book', '/reviews/by-ids');
     return report();
   }
   const firstBook = bookIds[0] as string;
@@ -233,8 +241,22 @@ export async function checkBackend(baseUrl: string): Promise<CheckReport> {
     requireId(readRows<BookRow>(body, BOOK_FIELDS), firstBook);
   });
   // Reviews are the leaf of the graph, so an empty list is legal; only shape and join are checked.
-  await step('/reviews/by-book', () => client.get('/reviews/by-book', { bookIds }), (body) => {
-    requireJoin(readRows<ReviewRow>(body, REVIEW_FIELDS), 'bookId', bookIds);
+  const reviewIds = await step('/reviews/by-book', () => client.get('/reviews/by-book', { bookIds }), (body) => {
+    const rows = readRows<ReviewRow>(body, REVIEW_FIELDS);
+    requireJoin(rows, 'bookId', bookIds);
+    return rows.map((row) => row.id);
+  });
+  if (reviewIds === undefined) {
+    skip('/reviews/by-book', '/reviews/by-ids');
+    return report();
+  }
+  // A real seed must be echoed (a missing row is a false `NOT_FOUND` for `review(id)`);
+  // the sentinel only proves the route exists and answers review-shaped rows.
+  const firstReview = reviewIds[0];
+  const probeId = firstReview ?? SENTINEL_REVIEW_ID;
+  await step('/reviews/by-ids', () => client.get('/reviews/by-ids', { ids: [probeId] }), (body) => {
+    const rows = readRows<ReviewRow>(body, REVIEW_FIELDS);
+    if (firstReview !== undefined) requireId(rows, firstReview);
   });
   return report();
 }
@@ -248,7 +270,7 @@ const defaultIo: CheckIo = {
 
 function formatHuman(report: CheckReport, bundled: boolean): string[] {
   // Name the target first: a mistyped variable (`REST_BASEURL=…`) silently falls
-  // back to the bundled backend, and a green 5/5 must not hide that.
+  // back to the bundled backend, and a green 6/6 must not hide that.
   const target = bundled ? 'the bundled backend (REST_BASE_URL is unset)' : 'REST_BASE_URL';
   const lines = [`Checking ${report.baseUrl} -- ${target}`];
   lines.push(...report.routes.map((r) => (r.ok ? `PASS ${r.route}` : `FAIL ${r.route} -- ${r.problem ?? ''}`)));

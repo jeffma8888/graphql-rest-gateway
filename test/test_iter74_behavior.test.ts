@@ -545,6 +545,7 @@ describe('EB13 - typed client error against a closed port', () => {
 describe('EB14 - operator tooling unchanged', () => {
   // Frozen from HEAD (1664d6a) by running checkBackend/runCheckBackend in a
   // `git archive HEAD` copy against a closed port; the port is normalised.
+  // Re-pinned iter-139 (row 178): `/reviews/by-ids` is the 6th contract route.
   const SKIP = 'skipped: needs a passing /authors';
   const HEAD_REPORT = {
     baseUrl: 'http://127.0.0.1:PORT',
@@ -555,6 +556,7 @@ describe('EB14 - operator tooling unchanged', () => {
       { route: '/books/by-author', ok: false, problem: SKIP },
       { route: '/books/by-ids', ok: false, problem: SKIP },
       { route: '/reviews/by-book', ok: false, problem: SKIP },
+      { route: '/reviews/by-ids', ok: false, problem: SKIP },
     ],
   };
   const HEAD_LINES = [
@@ -564,7 +566,8 @@ describe('EB14 - operator tooling unchanged', () => {
     'FAIL /books/by-author -- skipped: needs a passing /authors',
     'FAIL /books/by-ids -- skipped: needs a passing /authors',
     'FAIL /reviews/by-book -- skipped: needs a passing /authors',
-    '0/5 routes match the REST contract',
+    'FAIL /reviews/by-ids -- skipped: needs a passing /authors',
+    '0/6 routes match the REST contract',
   ];
 
   it('checkBackend(closed port) report is byte-identical to HEAD', async () => {
