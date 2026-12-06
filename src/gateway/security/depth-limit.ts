@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
 import type { ValidationRule } from 'graphql';
-import { buildFragmentMap, getValidationResult, setValidationResult } from './validation-cache.js';
+import { buildFragmentMap } from './validation-cache.js';
 import { measureOperation } from './complexity.js';
 
 /**
@@ -24,12 +24,6 @@ export function depthLimit(maxDepth: number): ValidationRule {
       OperationDefinition(node) {
         // The default list size is fine here: depth never depends on it, only cost does.
         const { depth } = measureOperation(schema, node, fragments);
-        const existing = getValidationResult(doc);
-        if (existing) {
-          existing.depth = depth;
-        } else {
-          setValidationResult(doc, { cost: -1, depth, fragments });
-        }
         if (depth > maxDepth) {
           context.reportError(
             new GraphQLError(

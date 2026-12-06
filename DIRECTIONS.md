@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-141
+    lenses: simplification-and-deletion, performance-and-throughput
+    - Candidate A1 -- Delete the validation→execute cache handshake: 0 of 12 executions take its fast path. Prototype is −42 net src lines, 2816/2816 green; keep the sentinel's hidden second job as an explicit gate (row 172)
+    - Candidate A2 -- check-backend names each route once: `step` makes the call itself and `skip` derives the not-yet-run tail from `CONTRACT_ROUTES` instead of 3 hand-written lists (fresh)
+    - Candidate A3 -- One option-key table: `KNOWN_KEYS` = `Object.keys(OPTION_ENV)`, delete options.ts's 19-line `KNOWN_KEY_SET` Record (row 130)
+    - Candidate B1 -- TTL cache answers `/reviews/by-ids` from fresh cached `/reviews/by-book` bodies (row 179)
+    - Candidate B2 -- `ETag` + `If-None-Match` → 304 on successful GraphQL GET JSON replies (row 133, re-measured)
+    - Candidate B3 -- Stale-while-revalidate for `downstreamCacheTtlMs` (row 134, re-measured)
+    winner: A1
+    ship: pending (not yet decided)
   iter-139
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- `check-backend` passes an estate whose `/reviews/by-ids` is missing or mis-keyed, and every `Query.review` then fails: probe the 6th route, seeded from `/reviews/by-book` (row 178)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- `npm start` can turn on the shipped per-caller rate limit: `RATE_LIMIT=<max>/<windowMs>` → `rateLimit`, fail-fast and naming the variable (row 161)
     - Candidate B3 -- TypeScript consumers can import the SDL contract types: a `graphql-rest-gateway/types` subpath exports the codegen output that is already built and published but blocked by the `exports` map (row 114)
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED cefaeb7
   iter-138
     lenses: new-capability, hardening/DX
     - Candidate A1 -- Refetch a review by id: `Query.review(id: ID!): Review` / `Query.reviews(ids: [ID!]!): [Review]!` over one batched `GET /reviews/by-ids` (PRODUCT row 176)
@@ -1052,4 +1062,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-105 scouted iterations
+106 scouted iterations

@@ -20,7 +20,7 @@ import type {
   OperationDefinitionNode,
 } from 'graphql';
 import { MAX_PAGE_SIZE } from '../pagination/page-size.js';
-import { getValidationResult, setValidationResult, buildFragmentMap } from './validation-cache.js';
+import { buildFragmentMap } from './validation-cache.js';
 
 /**
  * Query complexity (cost) validation rule.
@@ -263,24 +263,14 @@ export function complexityLimit(maxComplexity: number, defaultListSize = 5): Val
   return (context) => {
     const doc = context.getDocument();
     const schema = context.getSchema();
-    const cached = getValidationResult(doc);
-    const fragments = cached?.fragments ?? buildFragmentMap(doc);
+    const fragments = buildFragmentMap(doc);
     const operationCount = doc.definitions.filter((d) => d.kind === Kind.OPERATION_DEFINITION).length;
-
     return {
       OperationDefinition(node) {
-        const measured = measureOperation(schema, node, fragments, defaultListSize);
-        // WHY -1: the WeakMap entry is per *document* and shared by every
-        // request that sends it, so a variable-dependent cost must never be
-        // cached; nor may one operation's cost stand in for a sibling's in a
-        // multi-operation document. The sentinel makes the execute phase
-        // recompute (and enforce) for the operation actually run.
-        const cost = measured.usesVariables || operationCount > 1 ? -1 : measured.cost;
-        if (cached) {
-          cached.cost = cost;
-        } else {
-          setValidationResult(doc, { cost, depth: -1, fragments });
-        }
+        const { cost, usesVariables } = measureOperation(schema, node, fragments, defaultListSize);
+        // A variable-dependent cost, or one operation of several, is enforced
+        // at execute time for the operation actually run (queryComplexityPlugin).
+        if (usesVariables || operationCount > 1) return;
         if (cost > maxComplexity) {
           context.reportError(complexityError(cost, maxComplexity, node));
         }

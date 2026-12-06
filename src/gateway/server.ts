@@ -24,7 +24,7 @@ import {
   measureOperation,
   variableResolver,
 } from './security/complexity.js';
-import { getValidationResult, buildFragmentMap } from './security/validation-cache.js';
+import { buildFragmentMap } from './security/validation-cache.js';
 import { parseWithTokenLimit } from './security/token-limit.js';
 import { mergedSelectionErrors } from './security/merged-selections.js';
 import { validateGatewayOptions } from './options.js';
@@ -290,9 +290,9 @@ function validateMaxBatchSize(value: number | undefined): void {
  * reaches graphql-js's specified rules (some of which are quadratic in
  * repeated fields, which is what the merged-selection cap bounds).
  * A limit rejection is returned alone, so a hostile document never pays for,
- * or reports, spec-rule validation. Those rules also fill the shared
- * validation cache that `queryComplexityPlugin` reads, so they are not added
- * to the spec-rule pass a second time.
+ * or reports, spec-rule validation. The static cost rule skips
+ * variable-dependent and multi-operation documents; `queryComplexityPlugin`
+ * enforces those at execute time for the operation actually run.
  */
 function securityPlugin(maxDepth: number, maxComplexity: number): Plugin {
   // Per gateway (its limits are fixed) and per parsed document: Yoga's parse
@@ -440,8 +440,10 @@ function readyzPlugin(plan: readonly ReadinessProbe[], timeoutMs: number | undef
 
 /**
  * Reports `extensions.queryComplexity` and enforces `maxComplexity` for
- * variable-dependent operations. WHY here: validation rules never see
- * variable values, so `authors(first: $n)` is only knowable at execute time.
+ * variable-dependent operations and multi-operation documents. WHY here:
+ * validation rules never see variable values, so `authors(first: $n)` is only
+ * knowable at execute time, and only execute knows which operation of several
+ * runs (an expensive sibling must not refuse a cheap operation).
  * Rejecting via `setResultAndStopExecution` happens before any resolver (zero
  * downstream calls) and, because this plugin precedes `downstreamCallsPlugin`,
  * the rejection carries no extensions -- the same shape as a validation
@@ -452,29 +454,19 @@ function queryComplexityPlugin(maxComplexity: number, defaultListSize: number): 
     onExecute({ args, setResultAndStopExecution }) {
       const doc = args.document;
       const gqlSchema = args.schema;
-      const cached = getValidationResult(doc);
-
-      let cost: number;
-      let depth: number;
-      if (cached && cached.cost >= 0 && cached.depth >= 0) {
-        cost = cached.cost;
-        depth = cached.depth;
-      } else {
-        const fragments = cached?.fragments ?? buildFragmentMap(doc);
-        // The operation actually being executed, not merely the first in the document.
-        const op = getOperationAST(doc, args.operationName);
-        if (!op) return;
-        ({ cost, depth } = measureOperation(
-          gqlSchema,
-          op,
-          fragments,
-          defaultListSize,
-          variableResolver(op, args.variableValues),
-        ));
-        if (cost > maxComplexity) {
-          setResultAndStopExecution({ errors: [complexityError(cost, maxComplexity, op)] });
-          return;
-        }
+      // The operation actually being executed, not merely the first in the document.
+      const op = getOperationAST(doc, args.operationName);
+      if (!op) return;
+      const { cost, depth } = measureOperation(
+        gqlSchema,
+        op,
+        buildFragmentMap(doc),
+        defaultListSize,
+        variableResolver(op, args.variableValues),
+      );
+      if (cost > maxComplexity) {
+        setResultAndStopExecution({ errors: [complexityError(cost, maxComplexity, op)] });
+        return;
       }
 
       const extensions = { queryComplexity: { cost, depth } };
