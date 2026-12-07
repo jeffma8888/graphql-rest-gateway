@@ -36,6 +36,15 @@ type Query {
   "Fetch a single author by id (batched via DataLoader under the hood)."
   author(id: ID!): Author
 
+  """
+  Bulk lookup: the authors for `ids`, in the order given (a repeated id repeats
+  its author). One batched downstream call for the whole list. An unknown id
+  yields `null` at its index plus a NOT_FOUND error for that item. At most 100
+  ids per request; more is a BAD_ARGUMENT error before any downstream call.
+  Named `authorsByIds` because `authors` is the cursor-paginated connection.
+  """
+  authorsByIds(ids: [ID!]!): [Author]!
+
   "Fetch a single book by id (batched via DataLoader under the hood)."
   book(id: ID!): Book
 

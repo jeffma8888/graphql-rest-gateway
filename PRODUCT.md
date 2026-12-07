@@ -58,7 +58,7 @@ Backend engineers migrating REST estates to a graph who need batching, paginatio
 | 36 | `npm run check-backend`: REST-contract pre-flight for `REST_BASE_URL` (5 routes, PASS/FAIL per field, exit 0/1/2, `--json`) | done | 67 |
 | 37 | Token cap budgeted per edge HTTP request under `maxBatchSize` -- superseded by row 118 (iter-117 scout B re-measure: 50 cap-sized docs 26-128 ms, was 6.0 s) | dropped | 117 |
 | 38 | `createGateway` validates its whole options object: NaN/0/Infinity limits, `downstreamTimeoutMs` > 2^31-1, bad `restBaseUrl`/`loaderOptions` and unknown keys (did-you-mean) throw | done | 72 |
-| 39 | Downstream response byte cap → typed `DOWNSTREAM_RESPONSE_TOO_LARGE` (200 MB body = +704 MB RSS; iter-115 scout A1: 100 MB +470 MB, reuse `readWithin`) | planned | — |
+| 39 | Downstream response byte cap → typed `DOWNSTREAM_RESPONSE_TOO_LARGE` (200 MB body = +704 MB RSS; iter-115 scout A1: 100 MB +470 MB, reuse `readWithin`; iter-144 scout B1: 200 MiB +757 MiB RSS for a 33 B answer, TTL on retains +200 MiB; pick the default + upgrade note first) | planned | — |
 | 40 | Fragment spreads walked once per document: one memoised cost+depth walk ends the 2^n repeated-spread validation stall | done | 68 |
 | 41 | `npm start` opt-in pre-flight (`PREFLIGHT=warn\|fail`) runs check-backend before listening | planned | — |
 | 42 | `check-backend` checks authenticated backends (`--header`) and honours `DOWNSTREAM_TIMEOUT_MS` with per-route latency | planned | — |
@@ -200,3 +200,5 @@ Backend engineers migrating REST estates to a graph who need batching, paginatio
 | 178 | `check-backend` probes `/reviews/by-ids` as route 6 (seeded from `/reviews/by-book`, sentinel id when empty); a 404 or mis-keyed route FAILs, exit 1; `CONTRACT_ROUTES` 5 → 6; `/readyz` unchanged (iter-138 PM, iter-139 scout A1) | done | 139 |
 | 179 | TTL answers `/reviews/by-ids` from fresh cached `/reviews/by-book` bodies (`ROW_SOURCES` entry; review detail after book detail 1 → 0, hit spends no budget unit) (iter-138 PM, iter-142 scout A1) | done | 142 |
 | 180 | README §7 batching states the per-op lookahead exception: `[author(id){books}, authors{…books}]` 4 calls vs 3 merged, refused at `maxDownstreamCalls: 3`; doc-test pins calls + prose, no src (iter-142/143 scout A1) | done | 143 |
+| 181 | Bulk `Query.authorsByIds(ids: [ID!]!): [Author]!` over the batched `/authors/by-ids` (`books(ids:)` contract: order, `null` + per-item NOT_FOUND, max 100, `1 + n × subtree`); a `BY_ID_ROOTS` member prefetching `books`; 5 ids = 1 call (NAIVE 5), +books 2 (NAIVE 10); 100 ids admitted where 80 aliases were `QUERY_TOO_LARGE` (iter-144 scout A1) | done | 144 |
+| 182 | Pin the static cost skip's `usesVariables` disjunct: `$n=1` at `maxComplexity: 5` admitted (3 calls, cost 5/depth 4), `$n=3` refused "cost 17" at 0 calls; mutant `if (operationCount > 1) return;` is 2876/2876 green today; test-only (iter-144 scout B2) | planned | — |

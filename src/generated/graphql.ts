@@ -129,6 +129,14 @@ export type Query = {
    * is a BAD_PAGINATION_ARGS error. Page sizes clamp to 0..100.
    */
   authors: AuthorConnection;
+  /**
+   * Bulk lookup: the authors for `ids`, in the order given (a repeated id repeats
+   * its author). One batched downstream call for the whole list. An unknown id
+   * yields `null` at its index plus a NOT_FOUND error for that item. At most 100
+   * ids per request; more is a BAD_ARGUMENT error before any downstream call.
+   * Named `authorsByIds` because `authors` is the cursor-paginated connection.
+   */
+  authorsByIds: Array<Maybe<Author>>;
   /** Fetch a single book by id (batched via DataLoader under the hood). */
   book?: Maybe<Book>;
   /**
@@ -163,6 +171,11 @@ export type QueryAuthorsArgs = {
   before?: InputMaybe<Scalars['String']['input']>;
   first?: InputMaybe<Scalars['Int']['input']>;
   last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryAuthorsByIdsArgs = {
+  ids: Array<Scalars['ID']['input']>;
 };
 
 
@@ -371,6 +384,7 @@ export type PageInfoResolvers<ContextType = GatewayContext, ParentType extends R
 export type QueryResolvers<ContextType = GatewayContext, ParentType extends ResolversParentTypes['Query'] = ResolversParentTypes['Query']> = ResolversObject<{
   author?: Resolver<Maybe<ResolversTypes['Author']>, ParentType, ContextType, RequireFields<QueryAuthorArgs, 'id'>>;
   authors?: Resolver<ResolversTypes['AuthorConnection'], ParentType, ContextType, Partial<QueryAuthorsArgs>>;
+  authorsByIds?: Resolver<Array<Maybe<ResolversTypes['Author']>>, ParentType, ContextType, RequireFields<QueryAuthorsByIdsArgs, 'ids'>>;
   book?: Resolver<Maybe<ResolversTypes['Book']>, ParentType, ContextType, RequireFields<QueryBookArgs, 'id'>>;
   books?: Resolver<Array<Maybe<ResolversTypes['Book']>>, ParentType, ContextType, RequireFields<QueryBooksArgs, 'ids'>>;
   review?: Resolver<Maybe<ResolversTypes['Review']>, ParentType, ContextType, RequireFields<QueryReviewArgs, 'id'>>;

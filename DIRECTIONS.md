@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-144
+    lenses: new-capability, hardening/DX
+    - Candidate A1 -- Bulk `Query.authorsByIds(ids: [ID!]!): [Author]!` over the one batched `/authors/by-ids`, a BY_ID_ROOTS member from day one
+    - Candidate A2 -- `Query.viewer: Viewer` (`id: ID!`, `scopes: [String!]!`) at 0 downstream calls, `null` when anonymous
+    - Candidate A3 -- Price a query without running it: an opt-in dry run returns `extensions.queryComplexity` plus the admission verdict at 0 downstream calls
+    - Candidate B1 -- Downstream 2xx body byte cap: a REST body over `maxDownstreamResponseBytes` fails fast as typed `DOWNSTREAM_RESPONSE_TOO_LARGE` instead of being buffered whole (rows 39 + 54)
+    - Candidate B2 -- Pin the `usesVariables` disjunct: dropping it leaves all 2876 tests green while refusing a legal variable query at 0 calls
+    - Candidate B3 -- Probes are never cacheable: `/healthz` and `/readyz` send `cache-control: no-store` (row 61)
+    winner: A1
+    ship: pending (not yet decided)
   iter-143
     lenses: narrative-and-docs, new-capability
     - Candidate A1 -- README §7 "Request batching" says a batch costs "the same as one merged query"; a mixed by-id + list batch costs 4 calls against 3 merged, and `maxDownstreamCalls: 3` refuses it while admitting the merged op
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Rating summary as scalars: `Book.reviewCount: Int!` + `Book.averageRating: Float` from the one batched `/reviews/by-book` fetch, priced as scalars
     - Candidate B3 -- First argument pushdown: `authors(orderBy: AuthorOrder)` sent to the backend as `GET /authors?offset&limit&sort=name`, with cursors bound to the order
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED ff3eee2
   iter-142
     lenses: performance-and-throughput, narrative-and-docs
     - Candidate A1 -- TTL cache answers `/reviews/by-ids` from fresh cached `/reviews/by-book` bodies (row 179, re-measured at HEAD)
@@ -1082,4 +1092,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-108 scouted iterations
+109 scouted iterations

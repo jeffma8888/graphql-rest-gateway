@@ -15,22 +15,29 @@ import { MAX_PAGE_SIZE } from './pagination/page-size.js';
  * default field resolver, so only the graph "edges" need explicit resolvers.
  *
  * By-id roots also kick off a lookahead prefetch (see `./lookahead`): the
- * child edge's key is `args.id` (each of `args.ids` for `books(ids:)`), so
- * its batched load need not wait for the root fetch to return. `Book.author`
+ * child edge's key is `args.id` (each of `args.ids` for `books(ids:)` and
+ * `authorsByIds(ids:)`), so its batched load need not wait for the root fetch
+ * to return. `Book.author`
  * does the same one level down: the key `Author.books` needs is
  * `book.authorId`, already on the parent row, so the author's books load
  * starts in the same tick as the author load.
  */
 /**
- * Refuses a bulk `ids` list longer than MAX_PAGE_SIZE. WHY shared: `books` and
- * `reviews` promise the same cap and the same BAD_ARGUMENT shape, and it must
- * run before any load so an oversized list costs 0 downstream calls.
+ * Refuses a bulk `ids` list longer than MAX_PAGE_SIZE. WHY shared: `books`,
+ * `reviews` and `authorsByIds` promise the same cap and the same BAD_ARGUMENT
+ * shape, and it must run before any load so an oversized list costs 0
+ * downstream calls.
  */
 function assertIdsWithinCap(ids: ReadonlyArray<string>): void {
   if (ids.length <= MAX_PAGE_SIZE) return;
   throw new GraphQLError(`Argument \`ids\` accepts at most ${MAX_PAGE_SIZE} ids; received ${ids.length}.`, {
     extensions: { code: 'BAD_ARGUMENT', argument: 'ids', max: MAX_PAGE_SIZE, received: ids.length },
   });
+}
+
+/** Shared by `author(id)` and `authorsByIds(ids)` so both name a miss the same way. */
+function authorNotFound(id: string): GraphQLError {
+  return new GraphQLError(`Author ${id} not found`, { extensions: { code: 'NOT_FOUND', id } });
 }
 
 function reviewNotFound(id: string): GraphQLError {
@@ -44,12 +51,25 @@ export const resolvers: Resolvers = {
     author: async (_parent, args, ctx, info) => {
       if (willResolveChild(info, 'books')) ctx.services.book.prefetchBooksForAuthor(args.id);
       const author = await ctx.services.author.getAuthor(args.id);
-      if (!author) {
-        throw new GraphQLError(`Author ${args.id} not found`, {
-          extensions: { code: 'NOT_FOUND', id: args.id },
-        });
-      }
+      if (!author) throw authorNotFound(args.id);
       return author;
+    },
+    // Same contract as `books(ids:)`, and a by-id root (BY_ID_ROOTS,
+    // lookahead.ts): every key `Author.books` needs is in `args.ids`, so their
+    // books load in one batch in the same tick as `/authors/by-ids`. The
+    // prefetch runs AFTER the size refusal, so an oversized list costs 0 calls;
+    // a missing id spends its speculative books call. One promise per item so a
+    // miss nulls only its slot (path ["authorsByIds", i]).
+    authorsByIds: (_parent, args, ctx, info) => {
+      assertIdsWithinCap(args.ids);
+      if (willResolveChild(info, 'books')) {
+        for (const id of args.ids) ctx.services.book.prefetchBooksForAuthor(id);
+      }
+      return args.ids.map(async (id) => {
+        const author = await ctx.services.author.getAuthor(id);
+        if (!author) throw authorNotFound(id);
+        return author;
+      });
     },
     book: async (_parent, args, ctx, info) => {
       if (willResolveChild(info, 'reviews')) ctx.services.review.prefetchReviewsForBook(args.id);
@@ -118,9 +138,11 @@ export const resolvers: Resolvers = {
       // every Book.author -> books load of the operation moves up by the same
       // one hop, so batches are shifted together, never split: call counts are
       // unchanged. That holds within ONE operation: every Author node comes from
-      // author(id) or Book.author, and both prefetch. A new Author-returning edge
-      // must prefetch too, or this breaks. Ops sharing loaders in an opt-in HTTP
-      // batch can still split a batch (+1 call; same as the root lookahead).
+      // author(id), authorsByIds(ids) or Book.author, and all three prefetch
+      // (the `authors` list root only passes the gate when it never selects
+      // `books`). A new Author-returning edge must prefetch too, or this breaks.
+      // Ops sharing loaders in an opt-in HTTP batch can still split a batch
+      // (+1 call; same as the root lookahead).
       // Cost: an orphan row (no such author) still spends this call.
       if (willResolveChild(info, 'books')) ctx.services.book.prefetchBooksForAuthor(book.authorId);
       const author = await ctx.services.author.getAuthor(book.authorId);
