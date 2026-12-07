@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-145
+    lenses: hardening/DX, integration-and-adoption
+    - Candidate A1 -- OPERATOR pin row 182: pin the static-cost `usesVariables` skip with an admit/refuse test pair
+    - Candidate A2 -- The execute-time complexity gate's boundary is unpinned: `cost >= maxComplexity` leaves the whole suite green (N5)
+    - Candidate A3 -- Downstream 2xx byte cap as OPT-IN first (rows 39 + 54): unblock it by deferring the default decision
+    - B0 -- OPERATOR pin row 182: pin the static cost skip's `usesVariables` disjunct
+    - B1 -- `check-backend` is the last surface that ignores the split estate: it passes 6/6 while `/readyz` says 503 and every `reviews` field fails (row 154, check-backend half)
+    - B2 -- The old way's dead end names the new way: the `QUERY_TOO_LARGE` refusal points at `authorsByIds(ids:)` / `books(ids:)` / `reviews(ids:)`
+    winner: A1
+    ship: pending (not yet decided)
   iter-144
     lenses: new-capability, hardening/DX
     - Candidate A1 -- Bulk `Query.authorsByIds(ids: [ID!]!): [Author]!` over the one batched `/authors/by-ids`, a BY_ID_ROOTS member from day one
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Pin the `usesVariables` disjunct: dropping it leaves all 2876 tests green while refusing a legal variable query at 0 calls
     - Candidate B3 -- Probes are never cacheable: `/healthz` and `/readyz` send `cache-control: no-store` (row 61)
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED 90004b1
   iter-143
     lenses: narrative-and-docs, new-capability
     - Candidate A1 -- README §7 "Request batching" says a batch costs "the same as one merged query"; a mixed by-id + list batch costs 4 calls against 3 merged, and `maxDownstreamCalls: 3` refuses it while admitting the merged op
@@ -1092,4 +1102,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-109 scouted iterations
+110 scouted iterations
