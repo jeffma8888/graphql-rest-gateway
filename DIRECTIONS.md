@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-142
+    lenses: performance-and-throughput, narrative-and-docs
+    - Candidate A1 -- TTL cache answers `/reviews/by-ids` from fresh cached `/reviews/by-book` bodies (row 179, re-measured at HEAD)
+    - Candidate A2 -- Batch-wide lookahead gate: mixed opt-in HTTP batch `[author(id){books}, authors{…books}]` costs the merged op's 3 calls, not 4, and fits the budget the merged op fits (row 44)
+    - Candidate A3 -- `ETag` + `If-None-Match` → 304 on successful GraphQL GET JSON replies (row 133)
+    - Candidate B1 -- `npm start` prints `http://localhost:4000` but serves every interface: say so in README §3 and the `RunningGateway.url` TSDoc, and pin the prose to `server.address()` (row 177)
+    - Candidate B2 -- README §7 "Request batching" says a batch costs "the same as one merged query"; a mixed by-id + list batch costs more and is refused under a budget the merged op fits
+    - Candidate B3 -- README §8 "Testing" names 74 of 105 test files; 31 suites (test_iter03-65 and test_iter98-100) appear nowhere a reader looks: backfill the index and add a set-equality guard
+    winner: A1
+    ship: pending (not yet decided)
   iter-141
     lenses: simplification-and-deletion, performance-and-throughput
     - Candidate A1 -- Delete the validation→execute cache handshake: 0 of 12 executions take its fast path. Prototype is −42 net src lines, 2816/2816 green; keep the sentinel's hidden second job as an explicit gate (row 172)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- `ETag` + `If-None-Match` → 304 on successful GraphQL GET JSON replies (row 133, re-measured)
     - Candidate B3 -- Stale-while-revalidate for `downstreamCacheTtlMs` (row 134, re-measured)
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED 54c32f3
   iter-139
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- `check-backend` passes an estate whose `/reviews/by-ids` is missing or mis-keyed, and every `Query.review` then fails: probe the 6th route, seeded from `/reviews/by-book` (row 178)
@@ -1062,4 +1072,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-106 scouted iterations
+107 scouted iterations

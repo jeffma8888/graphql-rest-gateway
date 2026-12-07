@@ -42,9 +42,10 @@ export const BY_KEY_ROUTES: Readonly<Record<string, ByKeyRoute>> = {
  * The list routes whose rows can answer a by-id route: list route → the
  * by-id route it answers, the row field carrying each id, and (for a paged
  * body) the key of its row array. WHY: the dashboard already holds every
- * author row (`/authors` pages) and every book row (`/books/by-author`), so
- * the shared TTL cache answers the next detail read's `/authors/by-ids` or
- * `/books/by-ids` from those rows at 0 calls, but only when EVERY requested
+ * author row (`/authors` pages), every book row (`/books/by-author`) and
+ * every review row (`/reviews/by-book`), so the shared TTL cache answers the
+ * next detail read's `/authors/by-ids`, `/books/by-ids` or `/reviews/by-ids`
+ * from those rows at 0 calls, but only when EVERY requested
  * id is found there (a list never proves an id absent). Assumes a list row and
  * a by-id row are the same shape; the served body still passes the by-id
  * route's contract reader, so a slimmer list row fails loudly, never silently.
@@ -52,6 +53,7 @@ export const BY_KEY_ROUTES: Readonly<Record<string, ByKeyRoute>> = {
 export const ROW_SOURCES: Readonly<Record<string, RowSource>> = {
   '/authors': { target: '/authors/by-ids', field: 'id', items: 'items' },
   '/books/by-author': { target: '/books/by-ids', field: 'id' },
+  '/reviews/by-book': { target: '/reviews/by-ids', field: 'id' },
 };
 
 const authorPage = (body: unknown): AuthorPage => readAuthorPage(body, describeKind);
