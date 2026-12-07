@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-143
+    lenses: narrative-and-docs, new-capability
+    - Candidate A1 -- README §7 "Request batching" says a batch costs "the same as one merged query"; a mixed by-id + list batch costs 4 calls against 3 merged, and `maxDownstreamCalls: 3` refuses it while admitting the merged op
+    - Candidate A2 -- README §7 says variable-dependent cost is judged "with their runtime values", but nothing fails when that stops being true: dropping the `usesVariables` disjunct stays green
+    - Candidate A3 -- README §7 "Downstream call budget" contrasts 100/100 with "the legitimate nested sample query costs **351**"; the live cost is **356**, and test_iter59 pins the stale figure (row 29)
+    - Candidate B1 -- Second write verb: owner-only `Mutation.deleteReview(id: ID!): Review!` → bundled `DELETE /reviews/:id` at 1 call, and the deleted row is gone from every cache shape in the same response (row 107)
+    - Candidate B2 -- Rating summary as scalars: `Book.reviewCount: Int!` + `Book.averageRating: Float` from the one batched `/reviews/by-book` fetch, priced as scalars
+    - Candidate B3 -- First argument pushdown: `authors(orderBy: AuthorOrder)` sent to the backend as `GET /authors?offset&limit&sort=name`, with cursors bound to the order
+    winner: A1
+    ship: pending (not yet decided)
   iter-142
     lenses: performance-and-throughput, narrative-and-docs
     - Candidate A1 -- TTL cache answers `/reviews/by-ids` from fresh cached `/reviews/by-book` bodies (row 179, re-measured at HEAD)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- README §7 "Request batching" says a batch costs "the same as one merged query"; a mixed by-id + list batch costs more and is refused under a budget the merged op fits
     - Candidate B3 -- README §8 "Testing" names 74 of 105 test files; 31 suites (test_iter03-65 and test_iter98-100) appear nowhere a reader looks: backfill the index and add a set-equality guard
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED 40f0521
   iter-141
     lenses: simplification-and-deletion, performance-and-throughput
     - Candidate A1 -- Delete the validation→execute cache handshake: 0 of 12 executions take its fast path. Prototype is −42 net src lines, 2816/2816 green; keep the sentinel's hidden second job as an explicit gate (row 172)
@@ -1072,4 +1082,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-107 scouted iterations
+108 scouted iterations
