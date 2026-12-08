@@ -1,7 +1,7 @@
 import { GraphQLError } from 'graphql';
 import { ContractMismatch } from './contract.js';
 import { BY_KEY_ROUTES, ROW_SOURCES } from './index.js';
-import { WRITE_INVALIDATES } from './writes.js';
+import { WRITE_INVALIDATES, WRITE_KEYS } from './writes.js';
 
 /**
  * Thin HTTP client for the downstream REST service.
@@ -559,6 +559,21 @@ function fieldOf(value: unknown, name: string): unknown {
 }
 
 /**
+ * The entries a write to `route` with JSON `body` leaves cached (see
+ * `WRITE_KEYS`): bodies of the keyed route whose SENT ids miss the written
+ * key. WHY the sent ids: a cached "no rows" for the written key is exactly
+ * what the write makes stale. WHY undefined (keep nothing) for an undeclared
+ * route, a non-string key or an unkeyed entry: forgetting a key costs calls,
+ * never correctness.
+ */
+function keptByWrite(route: string, body: unknown): ((entry: CachedBody) => boolean) | undefined {
+  const scoped = Object.hasOwn(WRITE_KEYS, route) ? WRITE_KEYS[route] : undefined;
+  const written = scoped && fieldOf(body, scoped.field);
+  if (scoped === undefined || typeof written !== 'string') return undefined;
+  return (entry) => entry.route === scoped.route && entry.keyed !== undefined && !entry.keyed.ids.has(written);
+}
+
+/**
  * The ids that have a row in a list body (`text`), by the same rule as
  * `pickRows` (string ids only), so "the set holds every id" equals "`pickRows`
  * answers". WHY built at fill time: `rowsFrom` then parses only a body that
@@ -723,11 +738,12 @@ export class DownstreamCache {
    * Drops the entries read from `routes`, plus the list entries whose rows
    * answer one of `routes` (WHY: a source must never answer a route a write
    * cleared), or every entry when `routes` is undefined, and every in-flight fill: called when a write is sent and again
-   * when it settles. WHY the generation bump and the new `fills` stay global
+   * when it settles. An entry `keep` accepts survives a scoped clear, even as
+   * a row source (see `keptByWrite`). WHY the generation bump and the new `fills` stay global
    * even when scoped: a fill does not know yet which entries a write changed
    * downstream, so dropping all of them is the conservative guard.
    */
-  clear(routes?: readonly string[]): void {
+  clear(routes?: readonly string[], keep?: (entry: CachedBody) => boolean): void {
     this.generation += 1;
     this.fills = new InFlightCalls();
     if (routes === undefined) {
@@ -735,6 +751,7 @@ export class DownstreamCache {
       return;
     }
     for (const [key, entry] of this.entries) {
+      if (keep?.(entry)) continue;
       if (routes.includes(entry.route) || (entry.rows && routes.includes(entry.rows.source.target))) this.entries.delete(key);
     }
   }
@@ -934,11 +951,11 @@ export class RestClient {
     const init: Send = { method: 'POST', body: JSON.stringify(body) };
     // Invalidated on send and again on settle, whatever the outcome: a GET
     // that raced the write may have stored (or be about to store) pre-write data.
-    this.invalidateReads(path);
+    this.invalidateReads(path, body);
     try {
       return await this.sendCounted(path, () => joinBaseUrl(this.baseUrl, path), init, read);
     } finally {
-      this.invalidateReads(path);
+      this.invalidateReads(path, body);
     }
   }
 
@@ -951,8 +968,8 @@ export class RestClient {
    * a pre-write GET. WHY the registry reset stays global: like the cache's
    * fills, an in-flight GET's route is not worth the risk of a stale join.
    */
-  private invalidateReads(route: string): void {
-    this.cache?.clear(Object.hasOwn(WRITE_INVALIDATES, route) ? WRITE_INVALIDATES[route] : undefined);
+  private invalidateReads(route: string, body: unknown): void {
+    this.cache?.clear(Object.hasOwn(WRITE_INVALIDATES, route) ? WRITE_INVALIDATES[route] : undefined, keptByWrite(route, body));
     this.coalesce?.reset();
   }
 

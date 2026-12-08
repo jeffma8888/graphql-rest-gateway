@@ -29,6 +29,21 @@ export const WRITE_INVALIDATES: Readonly<Record<string, readonly string[]>> = {
   [REVIEWS_ROUTE]: ['/reviews/by-book', '/reviews/by-ids'],
 };
 
+/**
+ * Write route → the one by-key GET route (of its `WRITE_INVALIDATES` list)
+ * that the body's key `field` scopes: of that route's cached bodies, only
+ * those whose sent ids include the written key are dropped. WHY: the backend
+ * assumption is that `POST /reviews` changes only the posted book's by-book
+ * list, so the other books' lists (and the rows they serve to by-id reads)
+ * stay valid. WHY `/reviews/by-ids` is not keyed: a cached miss there may be
+ * the new review's id, which the body does not carry, so it is still cleared
+ * whole. A write route missing here, or a body whose key is not a string,
+ * clears its routes whole.
+ */
+export const WRITE_KEYS: Readonly<Record<string, { route: string; field: string }>> = {
+  [REVIEWS_ROUTE]: { route: '/reviews/by-book', field: 'bookId' },
+};
+
 /** The `POST /reviews` body: a review row minus the id the backend assigns. */
 export type NewReview = Omit<ReviewRow, 'id'>;
 

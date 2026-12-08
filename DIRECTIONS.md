@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-147
+    lenses: simplification-and-deletion
+    - Candidate A1 -- One family resolver: `familyOf(path)` exported from rest-client.ts replaces check-backend's second copy of the "first path segment is the family" rule and its `as RestFamily` cast (REV iter-146 NIT 1)
+    - Candidate A2 -- check-backend names each route once: delete `skip(...)` and its 3 hand-written tails; `report()` marks every route not yet reached as skipped, from `CONTRACT_ROUTES` order
+    - Candidate A3 -- One by-id path: `notFound(type, id)` + `eachById` in resolvers.ts and one `byId(fetch)` loader factory in loaders.ts (iter-146 scout B1+B2, re-verified at HEAD)
+    - Candidate B1 -- A review write clears only the written book's cached `/reviews/by-book` bodies: one write over a warm 15-book catalog goes from 15 re-read calls to 1
+    - Candidate B2 -- Parse each TTL hit once: a warm 0-call SAMPLE re-parses and re-contract-checks 4.4 KB of cached bodies on every request, about 21.5 µs of 172 µs (12.5%)
+    - Candidate B3 -- Compress small replies synchronously: gzip of the 2082 B SAMPLE reply costs 39.7 µs through the zlib threadpool vs 15.2 µs with `gzipSync`
+    winner: B1
+    ship: pending (not yet decided)
   iter-146
     lenses: integration-and-adoption, simplification-and-deletion
     - Candidate A1 -- `check-backend` checks the estate `npm start` actually runs: honour `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` and check each route on its family's origin (row 154, last third)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- One by-id loader factory: `authorById`/`bookById`/`reviewById` share one `byId(fetch)` body in loaders.ts (−8 lines, 3 copies of the "never-sent key is missing" rule → 1)
     - Candidate B3 -- Retire the hand-kept README test-count and coverage figures (row 116): delete 2 badge literals, the §8 "N tests across M files" literal, and the ~16 duplicate `it`s in 11 files that re-pin them
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED cebc6dc
   iter-145
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- OPERATOR pin row 182: pin the static-cost `usesVariables` skip with an admit/refuse test pair
@@ -1112,4 +1122,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-111 scouted iterations
+112 scouted iterations

@@ -409,14 +409,14 @@ describe('EB8: writes invalidate', () => {
     });
   });
 
-  it('a backend-rejected write (unknown book, NOT_FOUND after 1 call) still clears the cache', async () => {
+  it('a backend-rejected write (unknown book, NOT_FOUND after 1 call) leaves other books\' reviews cached (0 calls)', async () => {
     await withEnv({ downstreamCacheTtlMs: TTL }, async ({ q }) => {
       await q(READ);
       expect((await q(READ)).calls).toBe(0);
       const w = await q('mutation { addReview(bookId: "nope-b9", rating: 5, body: "x") { id } }', AUTH);
       expect(codes(w.body)).toContain('NOT_FOUND');
       expect(w.calls).toBe(1);
-      expect((await q(READ)).calls).toBeGreaterThanOrEqual(1);
+      expect((await q(READ)).calls).toBe(0);
     });
   });
 

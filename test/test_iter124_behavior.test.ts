@@ -232,16 +232,16 @@ describe('EB4: steady mix', () => {
   });
 });
 
-describe('EB5: a backend-rejected write still clears reviews', () => {
-  it('NOT_FOUND after 1 POST, next SAMPLE costs 1 by-book call', async () => {
+describe('EB5: a backend-rejected write for an unknown book keeps the other books\' reviews (row 185)', () => {
+  it('NOT_FOUND after 1 POST, next SAMPLE costs 0 calls', async () => {
     const { be, gw } = await setup();
     expect((await run(gw, be, SAMPLE)).calls.length).toBe(3);
     const w = await run(gw, be, 'mutation { addReview(bookId: "nope-b9", rating: 5, body: "x") { id } }', AUTH);
     expect(codes(w.body)).toContain('NOT_FOUND');
     expect(w.calls).toEqual(['POST /reviews']);
     const s = await run(gw, be, SAMPLE);
-    expect(s.calls).toEqual([BY_BOOK]);
-    expect(s.total).toBe(1);
+    expect(s.calls).toEqual([]);
+    expect(s.total).toBe(0);
   });
 });
 
