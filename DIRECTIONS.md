@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-149
+    lenses: narrative-and-docs, new-capability
+    - Candidate A1 -- GraphiQL docs say the bulk roots take "at most 100 ids per request", but one request reads 900 ids at 1 call: the cap is per field, and `maxComplexity` is the real request bound
+    - Candidate A2 -- README §7 says a failing `Book.author` prefetch is "re-sent once (2 calls)", while §6 says the opposite; at HEAD it is sent once in 9 of 9 probes
+    - Candidate A3 -- Row 184 left check-backend's scriptable contract describing a one-origin estate: the exit-code paragraph's "configuration error" omits `REST_BASE_URL_<FAMILY>`, yet `REST_BASE_URL_REVIEWS=ftp://x` exits 2
+    - Candidate B1 -- Async edge verifier: `authenticate` may return a Promise, awaited once per edge request, so a real JWT/JWKS verifier can actually log callers in (row 143)
+    - Candidate B2 -- W3C trace-context propagation: an incoming `traceparent` reaches every downstream call as a child span, and is never part of the cache key (first slice of row 10)
+    - Candidate B3 -- Owner-only `Mutation.deleteReview(id: ID!): Review!`, the second write verb, at 1 downstream call; the deleted review is gone from every read shape in the same and later responses (row 107)
+    winner: B1
+    ship: pending (not yet decided)
   iter-148
     lenses: narrative-and-docs
     - Candidate A1 -- A review write keeps every cached `/reviews/by-ids` body that has no miss: 30 warm review permalinks after one write go from 30 re-read calls to 0
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- README §8 names 79 of 111 test files and the gap is growing: index the 32 unnamed suites and guard set-equality with `test/*.test.ts`
     - Candidate B3 -- The cache's write-invalidation trust model is a design decision whose WHY lives only in a source comment: add a README §9 bullet and pin it to the exported tables
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED 8355ac4
   iter-147
     lenses: simplification-and-deletion
     - Candidate A1 -- One family resolver: `familyOf(path)` exported from rest-client.ts replaces check-backend's second copy of the "first path segment is the family" rule and its `as RestFamily` cast (REV iter-146 NIT 1)
@@ -1132,4 +1142,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-113 scouted iterations
+114 scouted iterations

@@ -95,10 +95,14 @@ export function parseAuth(authorization?: string | null): AuthContext {
 
 /**
  * An embedder-supplied edge verifier (`createGateway({ authenticate })`).
- * WHY sync: the context factory is memoised per Request synchronously, so a
- * Promise return fails closed rather than racing the first operation.
+ * It may return its verdict directly or as a Promise/thenable, because real
+ * verifiers (`jwtVerify` against a remote JWKS, token introspection, an
+ * API-key store lookup) are async. The gateway awaits it once per edge
+ * request before anything executes, and imposes no timeout of its own.
  */
-export type Authenticate = (request: Request) => AuthContext | null;
+export type Authenticate = (
+  request: Request,
+) => AuthContext | null | PromiseLike<AuthContext | null>;
 
 /** Signed-out caller; a fresh object each time so no request can mutate another's. */
 function anonymous(): AuthContext {
@@ -121,24 +125,34 @@ function snapshotAuth(value: unknown): AuthContext | null {
 }
 
 /**
- * Runs the verifier once and FAILS CLOSED: a throw, a thenable or a malformed
- * result becomes the anonymous caller, so the `UNAUTHENTICATED`/
- * `@requiresScope`/`pii` gates refuse it at 0 downstream calls. WHY the throw
- * is swallowed rather than surfaced: its message may carry key or JWKS
- * detail, which must never reach a response body. A thenable gets a no-op
- * rejection handler so an async verifier never raises `unhandledRejection`.
+ * Runs the verifier once and FAILS CLOSED: a throw, a rejection or a
+ * malformed result becomes the anonymous caller, so the `UNAUTHENTICATED`/
+ * `@requiresScope`/`pii` gates refuse it at 0 downstream calls. WHY the
+ * error is swallowed rather than surfaced: its message may carry key or JWKS
+ * detail, which must never reach a response body. A sync verdict is returned
+ * as a value, so a sync verifier keeps the edge fully synchronous; a thenable
+ * verdict comes back as a Promise that never rejects, so an async verifier
+ * can neither raise `unhandledRejection` nor fail the request open.
  * A valid result is copied (`scopes` snapshotted) so the verifier cannot mutate
  * a live request's identity afterwards.
  */
-export function verifyAuth(authenticate: Authenticate, request: Request): AuthContext {
-  // One try covers the shape checks too: a hostile getter or Proxy result fails closed as well.
+export function verifyAuth(authenticate: Authenticate, request: Request): AuthContext | Promise<AuthContext> {
   try {
     const result: unknown = authenticate(request);
-    if (isThenable(result)) {
-      Promise.resolve(result).catch(() => undefined);
-      return anonymous();
-    }
-    return snapshotAuth(result) ?? anonymous();
+    if (isThenable(result)) return Promise.resolve(result).then(settleAuth, anonymous);
+    return settleAuth(result);
+  } catch {
+    return anonymous();
+  }
+}
+
+/**
+ * The verifier's settled value as a caller. One try covers the shape checks,
+ * so a hostile getter or Proxy result fails closed as well, sync or async.
+ */
+function settleAuth(value: unknown): AuthContext {
+  try {
+    return snapshotAuth(value) ?? anonymous();
   } catch {
     return anonymous();
   }

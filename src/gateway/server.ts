@@ -196,16 +196,19 @@ export interface GatewayOptions {
    */
   maxRequestBytes?: number | false;
   /**
-   * Library-only edge verifier, called synchronously at most once per GraphQL
-   * edge HTTP request (a batch shares one call; a request refused at parse or
+   * Library-only edge verifier, called at most once per GraphQL edge HTTP
+   * request (a batch shares one call; a request refused at parse or
    * validation never calls it, unless `rateLimit` is set, which calls it
    * exactly once per request, before parse) with that `Request`, in place
    * of the stub `Bearer user:<id>:<scopes>` parser. Its `AuthContext` drives
    * the shipped `UNAUTHENTICATED`, `@requiresScope` and `pii` gates; `null`
-   * means anonymous. It FAILS CLOSED: a throw (its message never reaches a
-   * response), a Promise or a malformed result is treated as anonymous. WHY
-   * sync: async/JWKS verification needs a promise-memoised context and is a
-   * later slice. Never called for `/healthz`, `/readyz` or a 413.
+   * means anonymous. A Promise or thenable verdict is awaited before any
+   * resolver runs or any downstream call is sent, and the limiter and the
+   * context share that one verdict. It FAILS CLOSED: a throw or rejection
+   * (its message never reaches a response) or a malformed result is treated
+   * as anonymous. The gateway imposes no verifier timeout: one that never
+   * settles holds its request open, so bound it inside the verifier (e.g.
+   * `AbortSignal.timeout`). Never called for `/healthz`, `/readyz` or a 413.
    */
   authenticate?: Authenticate;
   /**
@@ -636,12 +639,19 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
   const maxRequestBytes = opts.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
   // Captured once: clearing the caller's field later must not fail open back to the stub parser.
   const authenticate = opts.authenticate;
-  // The edge identity rule, shared by the limiter and the context so both see the same caller.
-  const resolveAuth = (request: Request): AuthContext =>
-    authenticate ? verifyAuth(authenticate, request) : parseAuth(request.headers.get('authorization'));
   // WHY a per-handling memo: the limiter resolves the caller before parse, and
-  // the context must reuse that result so the verifier still runs once per request.
-  const edgeAuths = new WeakMap<Request, AuthContext>();
+  // the context must reuse that result so the verifier still runs once per
+  // request. An async verdict is memoised as its Promise, so both await one call.
+  const edgeAuths = new WeakMap<Request, AuthContext | Promise<AuthContext>>();
+  // The edge identity rule, shared by the limiter and the context so both see the same caller.
+  const resolveAuth = (request: Request): AuthContext | Promise<AuthContext> => {
+    let auth = edgeAuths.get(request);
+    if (auth === undefined) {
+      auth = authenticate ? verifyAuth(authenticate, request) : parseAuth(request.headers.get('authorization'));
+      edgeAuths.set(request, auth);
+    }
+    return auth;
+  };
   const limiter = opts.rateLimit === undefined ? undefined : new RateLimiter({ ...opts.rateLimit });
   // One registry per gateway, never module-global: two gateways never share a call.
   const inFlightCalls = opts.coalesceInFlight === true ? new InFlightCalls() : undefined;
@@ -660,14 +670,14 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
   // `Request`. Keying on it makes a batch share one RestClient/loader set/
   // budget, while a new edge HTTP request (a new Request) never reuses one.
   const contexts = new WeakMap<Request, GatewayContext>();
-  const contextFor = (request: Request): GatewayContext => {
+  const contextFor = (request: Request, auth: AuthContext): GatewayContext => {
     let context = contexts.get(request);
     if (!context) {
       context = createContext({
         restBaseUrl: fixed.restBaseUrl,
         restBaseUrls: fixed.restBaseUrls,
         authorization: request.headers.get('authorization'),
-        auth: edgeAuths.get(request) ?? (authenticate ? verifyAuth(authenticate, request) : undefined),
+        auth,
         loaderOptions: fixed.loaderOptions,
         downstreamTimeoutMs: fixed.downstreamTimeoutMs,
         maxDownstreamCalls: fixed.maxDownstreamCalls,
@@ -694,7 +704,12 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
     schema,
     // Undefined keeps Yoga's own default (`/graphql`), so HEAD behaviour is unchanged.
     graphqlEndpoint: opts.graphqlEndpoint,
-    context: ({ request }) => contextFor(request),
+    // Yoga awaits a Promise context before executing, which is what holds
+    // every resolver (and so every downstream call) until the verdict settles.
+    context: ({ request }) => {
+      const auth = resolveAuth(request);
+      return auth instanceof Promise ? auth.then((settled) => contextFor(request, settled)) : contextFor(request, auth);
+    },
     batching: opts.maxBatchSize === undefined ? false : { limit: opts.maxBatchSize },
     plugins: [
       {
@@ -707,15 +722,7 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
       },
       healthzPlugin(),
       readyzPlugin(readinessPlan(fixed.restBaseUrl, fixed.restBaseUrls), fixed.downstreamTimeoutMs),
-      ...(limiter === undefined
-        ? []
-        : [
-            rateLimitPlugin(limiter, (request) => {
-              const auth = resolveAuth(request);
-              edgeAuths.set(request, auth);
-              return auth;
-            }),
-          ]),
+      ...(limiter === undefined ? [] : [rateLimitPlugin(limiter, resolveAuth)]),
       securityPlugin(maxDepth, maxComplexity),
       deferAcceptPlugin(),
       queryComplexityPlugin(maxComplexity, 5),

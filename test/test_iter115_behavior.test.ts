@@ -13,7 +13,7 @@ import { BENCHMARK_QUERY } from '../benchmark/benchmark';
  * iter-115: sync edge verifier `createGateway({ authenticate })` (PRODUCT row 139).
  * The verifier replaces the stub bearer parser for every GraphQL edge request,
  * drives the shipped UNAUTHENTICATED / @requiresScope / pii gates, and fails
- * closed (throw, Promise, malformed result -> anonymous).
+ * closed (throw, rejection, malformed result -> anonymous; iter 149 awaits a Promise).
  *
  * Black-box: every case builds its OWN bundled Fastify backend on port 0 and
  * puts `createGateway` in front of it, driven through `gw.fetch`, through
@@ -395,7 +395,6 @@ describe('EB9: malformed results fail closed', () => {
     ['scopes string', () => ({ userId: '7', scopes: 'write' })],
     ['non-string scope', () => ({ userId: '7', scopes: ['write', 1] })],
     ['empty userId', () => ({ userId: '', scopes: ['write'] })],
-    ['a Promise', async () => ({ userId: '7', scopes: ['write'] })],
   ];
   for (const [label, fn] of BAD) {
     it(`${label} -> UNAUTHENTICATED, data null, 0 calls`, async () => {
@@ -409,6 +408,15 @@ describe('EB9: malformed results fail closed', () => {
 
   it('control: the same shape, well-formed, does write (so the cases above are not vacuous)', async () => {
     await withEnv({ authenticate: () => ({ userId: '7', scopes: ['write'] }) }, async (env) => {
+      const w = await op(env, ADD, { authorization: 'Bearer anything' });
+      expectWrite(w.r, w.b, w.calls, w.routes);
+    });
+  });
+
+  // Re-pinned in iter 149 (row 143): an async verdict is awaited, so the same
+  // well-formed shape returned as a Promise now writes like the sync control.
+  it('a Promise of the same well-formed shape is awaited and writes at 1 call', async () => {
+    await withEnv({ authenticate: async () => ({ userId: '7', scopes: ['write'] }) }, async (env) => {
       const w = await op(env, ADD, { authorization: 'Bearer anything' });
       expectWrite(w.r, w.b, w.calls, w.routes);
     });

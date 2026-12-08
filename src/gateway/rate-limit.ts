@@ -102,12 +102,21 @@ export function rateLimited(retryAfterMs: number): Response {
  * `resolveAuth` is the edge's own identity rule; it runs here, before parse,
  * which is why the `authenticate` verifier is called even for a request
  * later refused at parse or validation (its result is reused by the context).
+ * An async verdict is awaited here (Yoga awaits a Promise from this hook), so
+ * the bucket is the verified `userId`, never a provisional anonymous one.
  */
-export function rateLimitPlugin(limiter: RateLimiter, resolveAuth: (request: Request) => AuthContext): Plugin {
+export function rateLimitPlugin(
+  limiter: RateLimiter,
+  resolveAuth: (request: Request) => AuthContext | Promise<AuthContext>,
+): Plugin {
   return {
     onRequestParse({ request, endResponse }) {
-      const admission = limiter.admit(resolveAuth(request).userId);
-      if (!admission.admitted) endResponse(rateLimited(admission.retryAfterMs));
+      const admit = (auth: AuthContext): void => {
+        const admission = limiter.admit(auth.userId);
+        if (!admission.admitted) endResponse(rateLimited(admission.retryAfterMs));
+      };
+      const auth = resolveAuth(request);
+      return auth instanceof Promise ? auth.then(admit) : admit(auth);
     },
   };
 }
