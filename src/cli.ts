@@ -201,7 +201,7 @@ export const FAMILY_ENV: Readonly<Record<RestFamily, string>> = {
  * read literally (`env.REST_BASE_URL_REVIEWS`) so the README drift guard,
  * which scans `env.<NAME>` reads, sees every one of them.
  */
-function readRestBaseUrls(env: Env): RestBaseUrls | undefined {
+export function readRestBaseUrls(env: Env): RestBaseUrls | undefined {
   const raw: Record<RestFamily, string | undefined> = {
     authors: env.REST_BASE_URL_AUTHORS,
     books: env.REST_BASE_URL_BOOKS,

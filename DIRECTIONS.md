@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-146
+    lenses: integration-and-adoption, simplification-and-deletion
+    - Candidate A1 -- `check-backend` checks the estate `npm start` actually runs: honour `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` and check each route on its family's origin (row 154, last third)
+    - Candidate A2 -- The old way's dead end points at the new way: `QUERY_TOO_LARGE` names the bulk by-ids roots (row 183)
+    - Candidate A3 -- `npm start` can turn on the shipped per-caller rate limit: `RATE_LIMIT=<max>/<windowMs>` → `rateLimit`, fail-fast naming the variable (row 161)
+    - Candidate B1 -- One by-id miss and one bulk-root body: `notFound(type, id)` replaces 2 helpers + 3 inline `Book … not found` throws, and `eachById` replaces the 3 hand-copied `authorsByIds`/`books`/`reviews` bodies
+    - Candidate B2 -- One by-id loader factory: `authorById`/`bookById`/`reviewById` share one `byId(fetch)` body in loaders.ts (−8 lines, 3 copies of the "never-sent key is missing" rule → 1)
+    - Candidate B3 -- Retire the hand-kept README test-count and coverage figures (row 116): delete 2 badge literals, the §8 "N tests across M files" literal, and the ~16 duplicate `it`s in 11 files that re-pin them
+    winner: A1
+    ship: pending (not yet decided)
   iter-145
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- OPERATOR pin row 182: pin the static-cost `usesVariables` skip with an admit/refuse test pair
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - B1 -- `check-backend` is the last surface that ignores the split estate: it passes 6/6 while `/readyz` says 503 and every `reviews` field fails (row 154, check-backend half)
     - B2 -- The old way's dead end names the new way: the `QUERY_TOO_LARGE` refusal points at `authorsByIds(ids:)` / `books(ids:)` / `reviews(ids:)`
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED a6bc193
   iter-144
     lenses: new-capability, hardening/DX
     - Candidate A1 -- Bulk `Query.authorsByIds(ids: [ID!]!): [Author]!` over the one batched `/authors/by-ids`, a BY_ID_ROOTS member from day one
@@ -1102,4 +1112,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-110 scouted iterations
+111 scouted iterations

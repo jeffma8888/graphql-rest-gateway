@@ -1,4 +1,4 @@
-import { readRestBaseUrl } from './cli.js';
+import { FAMILY_ENV, readRestBaseUrl, readRestBaseUrls } from './cli.js';
 import {
   AUTHOR_FIELDS,
   BOOK_FIELDS,
@@ -13,7 +13,10 @@ import {
   DownstreamBadResponse,
   DownstreamHttpError,
   DownstreamUnreachable,
+  REST_FAMILIES,
   RestClient,
+  type RestBaseUrls,
+  type RestFamily,
 } from './gateway/datasources/rest-client.js';
 import type { AuthorRow, BookRow, ReviewRow } from './rest-backend/data.js';
 import { buildBackend } from './rest-backend/server.js';
@@ -168,14 +171,26 @@ function suggestBaseUrl(location: string, route: string): string | null {
   return target.origin + target.pathname.slice(0, -route.length).replace(/\/+$/, '');
 }
 
+/**
+ * The variable that sets `route`'s origin: its family's `REST_BASE_URL_<FAMILY>`
+ * when that is set, else `REST_BASE_URL`. WHY: redirect advice must name the
+ * variable the operator actually has to change. The family is the route's first
+ * path segment, the same rule `RestClient` routes by, and every contract route
+ * starts with one.
+ */
+function variableFor(route: ContractRoute, restBaseUrls: RestBaseUrls | undefined): string {
+  const family = route.split('/')[1] as RestFamily;
+  return restBaseUrls?.[family] === undefined ? 'REST_BASE_URL' : FAMILY_ENV[family];
+}
+
 /** The failed-route verdict; a 3xx with a usable `Location` also names where it points. */
-function failure(route: ContractRoute, err: unknown): RouteResult {
+function failure(route: ContractRoute, err: unknown, restBaseUrls: RestBaseUrls | undefined): RouteResult {
   const problem = describeError(err);
   if (!(err instanceof DownstreamHttpError) || err.location === null) return { route, ok: false, problem };
   const { location } = err;
   const status = err.extensions.status as number;
   const suggestedBaseUrl = suggestBaseUrl(location, route);
-  const advice = suggestedBaseUrl === null ? '' : `; set REST_BASE_URL to ${suggestedBaseUrl}`;
+  const advice = suggestedBaseUrl === null ? '' : `; set ${variableFor(route, restBaseUrls)} to ${suggestedBaseUrl}`;
   return {
     route,
     ok: false,
@@ -189,9 +204,13 @@ function failure(route: ContractRoute, err: unknown): RouteResult {
  * the gateway's own `RestClient` join). Never throws: every failure, including
  * nothing listening, becomes a per-route problem, and routes whose seed ids are
  * unavailable are reported as `skipped`.
+ *
+ * @param restBaseUrls A split estate's per-family origins (`REST_BASE_URL_<FAMILY>`):
+ *   each route goes to its family's origin, else `baseUrl`, through the same
+ *   `RestOrigins` routing the gateway uses, so both agree on where a route goes.
  */
-export async function checkBackend(baseUrl: string): Promise<CheckReport> {
-  const client = new RestClient(baseUrl, CHECK_TIMEOUT_MS);
+export async function checkBackend(baseUrl: string, restBaseUrls?: RestBaseUrls): Promise<CheckReport> {
+  const client = new RestClient(restBaseUrls ? { ...restBaseUrls, fallback: baseUrl } : baseUrl, CHECK_TIMEOUT_MS);
   const routes: RouteResult[] = [];
 
   /** Calls one route, records the verdict, and returns the validated value (undefined on FAIL). */
@@ -201,7 +220,7 @@ export async function checkBackend(baseUrl: string): Promise<CheckReport> {
       routes.push({ route, ok: true, problem: null });
       return value;
     } catch (err) {
-      routes.push(failure(route, err));
+      routes.push(failure(route, err, restBaseUrls));
       return undefined;
     }
   }
@@ -268,11 +287,20 @@ const defaultIo: CheckIo = {
   err: (line) => console.error(line),
 };
 
-function formatHuman(report: CheckReport, bundled: boolean): string[] {
+function formatHuman(report: CheckReport, bundled: boolean, restBaseUrls: RestBaseUrls | undefined): string[] {
   // Name the target first: a mistyped variable (`REST_BASEURL=…`) silently falls
-  // back to the bundled backend, and a green 6/6 must not hide that.
+  // back to the bundled backend, and a green 6/6 must not hide that. A split
+  // estate names every family's origin and the variable it came from.
   const target = bundled ? 'the bundled backend (REST_BASE_URL is unset)' : 'REST_BASE_URL';
-  const lines = [`Checking ${report.baseUrl} -- ${target}`];
+  const lines =
+    restBaseUrls === undefined
+      ? [`Checking ${report.baseUrl} -- ${target}`]
+      : REST_FAMILIES.map((family) => {
+          const own = restBaseUrls[family];
+          return own === undefined
+            ? `Checking ${family} at ${report.baseUrl} -- ${target}`
+            : `Checking ${family} at ${own} -- ${FAMILY_ENV[family]}`;
+        });
   lines.push(...report.routes.map((r) => (r.ok ? `PASS ${r.route}` : `FAIL ${r.route} -- ${r.problem ?? ''}`)));
   const passed = report.routes.filter((r) => r.ok).length;
   lines.push(`${passed}/${CONTRACT_ROUTES.length} routes match the REST contract`);
@@ -280,11 +308,32 @@ function formatHuman(report: CheckReport, bundled: boolean): string[] {
 }
 
 /**
- * CLI composition for `npm run check-backend [--json]`. Checks `REST_BASE_URL`
- * (validated by the same parser `npm start` uses, so both reject the same
- * values with the same message), or a bundled backend booted in-process and
- * closed afterwards when it is unset. Resolves the exit code: 0 all routes
- * pass, 1 any mismatch, 2 a configuration error (no request is made).
+ * The `--json` document. A split estate adds `origins` (every family's origin)
+ * after `backend`; `baseUrl` is then `null` when no family falls back to it.
+ * Without a family variable the document is exactly the single-origin one.
+ */
+function jsonDoc(report: CheckReport, bundled: boolean, restBaseUrls: RestBaseUrls | undefined): object {
+  const { baseUrl, ok, routes } = report;
+  const backend = bundled ? 'bundled' : 'external';
+  if (restBaseUrls === undefined) return { baseUrl, backend, ok, routes };
+  const origins = Object.fromEntries(REST_FAMILIES.map((family) => [family, restBaseUrls[family] ?? baseUrl]));
+  return { baseUrl: usesFallback(restBaseUrls) ? baseUrl : null, backend, origins, ok, routes };
+}
+
+/** True when some family has no `REST_BASE_URL_<FAMILY>`, so `REST_BASE_URL` (or the bundled backend) serves it. */
+function usesFallback(restBaseUrls: RestBaseUrls | undefined): boolean {
+  return restBaseUrls === undefined || REST_FAMILIES.some((family) => restBaseUrls[family] === undefined);
+}
+
+/**
+ * CLI composition for `npm run check-backend [--json]`. Reads `REST_BASE_URL`
+ * and `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` with the same readers `npm start`
+ * uses, so both reject the same values with the same message, and checks each
+ * route on its family's origin. A family with no variable uses `REST_BASE_URL`,
+ * or a bundled backend booted in-process and closed afterwards when that is
+ * unset too; nothing is booted when every family has its own origin. Resolves
+ * the exit code: 0 all routes pass, 1 any mismatch, 2 a configuration error
+ * (no request is made).
  */
 export async function runCheckBackend(argv: string[], env: Env, io: CheckIo = defaultIo): Promise<number> {
   const unknown = argv.find((arg) => arg !== '--json');
@@ -293,27 +342,36 @@ export async function runCheckBackend(argv: string[], env: Env, io: CheckIo = de
     return 2;
   }
   let externalBaseUrl: string | undefined;
+  let restBaseUrls: RestBaseUrls | undefined;
   try {
+    // REST_BASE_URL first, as in `npm start`, so its message wins when both are invalid.
     externalBaseUrl = readRestBaseUrl(env.REST_BASE_URL);
+    restBaseUrls = readRestBaseUrls(env);
   } catch (err) {
     io.err(err instanceof Error ? err.message : String(err));
     return 2;
   }
 
-  const bundled = externalBaseUrl === undefined ? buildBackend({ latencyMs: 0, forceCloseConnections: true }).app : undefined;
+  const bundled =
+    externalBaseUrl === undefined && usesFallback(restBaseUrls)
+      ? buildBackend({ latencyMs: 0, forceCloseConnections: true }).app
+      : undefined;
   let report: CheckReport;
   try {
-    const baseUrl = bundled ? await bundled.listen({ port: 0, host: '127.0.0.1' }) : (externalBaseUrl as string);
-    report = await checkBackend(baseUrl);
+    // With every family set and no REST_BASE_URL, the fallback is never routed to;
+    // any family origin satisfies `RestOrigins`, and `--json` reports `baseUrl: null`.
+    const baseUrl = bundled
+      ? await bundled.listen({ port: 0, host: '127.0.0.1' })
+      : (externalBaseUrl ?? (restBaseUrls?.authors as string));
+    report = await checkBackend(baseUrl, restBaseUrls);
   } finally {
     await bundled?.close();
   }
 
   if (argv.includes('--json')) {
-    const { baseUrl, ok, routes } = report;
-    io.out(JSON.stringify({ baseUrl, backend: bundled ? 'bundled' : 'external', ok, routes }, null, 2));
+    io.out(JSON.stringify(jsonDoc(report, bundled !== undefined, restBaseUrls), null, 2));
   } else {
-    for (const line of formatHuman(report, bundled !== undefined)) io.out(line);
+    for (const line of formatHuman(report, bundled !== undefined, restBaseUrls)) io.out(line);
   }
   return report.ok ? 0 : 1;
 }
