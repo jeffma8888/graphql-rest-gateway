@@ -632,7 +632,9 @@ function pickRows(text: string, source: RowSource, ids: readonly string[]): stri
  * requests ever share (and could mutate) one object. WHY a hard entry cap,
  * oldest first: distinct keys (per-tenant headers, cursors) must not grow the
  * process without bound. Failures are never stored. A declared write clears the
- * GET routes it can change (`WRITE_INVALIDATES`); any other write clears it all.
+ * GET routes it can change (`WRITE_INVALIDATES`), and within a keyed route
+ * only the bodies whose sent ids include the written key (`WRITE_KEYS`); any
+ * other write clears it all.
  */
 export class DownstreamCache {
   private readonly entries = new Map<string, CachedBody>();

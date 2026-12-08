@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-148
+    lenses: narrative-and-docs
+    - Candidate A1 -- A review write keeps every cached `/reviews/by-ids` body that has no miss: 30 warm review permalinks after one write go from 30 re-read calls to 0
+    - Candidate A2 -- A review write in flight discards unrelated cold fills: the next `authors{books}` read pays 2 calls / 87 ms instead of 0 / 1 ms
+    - Candidate A3 -- Compress small replies synchronously: compression is 81 µs (32%) of a warm cached SAMPLE reply, and `gzipSync` saves about 24 µs of it
+    - Candidate B1 -- Row 185 left 6 prose surfaces saying a review write clears all `/reviews/by-book` bodies, and two §8 bullets now contradict their own tests: fix them and add a guard derived from `WRITE_KEYS`
+    - Candidate B2 -- README §8 names 79 of 111 test files and the gap is growing: index the 32 unnamed suites and guard set-equality with `test/*.test.ts`
+    - Candidate B3 -- The cache's write-invalidation trust model is a design decision whose WHY lives only in a source comment: add a README §9 bullet and pin it to the exported tables
+    winner: B1
+    ship: pending (not yet decided)
   iter-147
     lenses: simplification-and-deletion
     - Candidate A1 -- One family resolver: `familyOf(path)` exported from rest-client.ts replaces check-backend's second copy of the "first path segment is the family" rule and its `as RestFamily` cast (REV iter-146 NIT 1)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Parse each TTL hit once: a warm 0-call SAMPLE re-parses and re-contract-checks 4.4 KB of cached bodies on every request, about 21.5 µs of 172 µs (12.5%)
     - Candidate B3 -- Compress small replies synchronously: gzip of the 2082 B SAMPLE reply costs 39.7 µs through the zlib threadpool vs 15.2 µs with `gzipSync`
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED 2d82109
   iter-146
     lenses: integration-and-adoption, simplification-and-deletion
     - Candidate A1 -- `check-backend` checks the estate `npm start` actually runs: honour `REST_BASE_URL_{AUTHORS,BOOKS,REVIEWS}` and check each route on its family's origin (row 154, last third)
@@ -1122,4 +1132,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-112 scouted iterations
+113 scouted iterations
