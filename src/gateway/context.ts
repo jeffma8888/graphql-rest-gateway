@@ -133,13 +133,19 @@ function snapshotAuth(value: unknown): AuthContext | null {
  * as a value, so a sync verifier keeps the edge fully synchronous; a thenable
  * verdict comes back as a Promise that never rejects, so an async verifier
  * can neither raise `unhandledRejection` nor fail the request open.
+ * That Promise is always a fresh gateway-built native Promise, never the
+ * verifier's own object: `Promise.resolve(p)` would return a native `p`
+ * itself, and `p.then` builds its result through `p.constructor[Symbol.species]`,
+ * so a crafted species could hand back an unvalidated non-Promise. Callers
+ * (server.ts, rate-limit.ts) rely on this: `instanceof Promise` is the only
+ * async test, and anything else they receive is an already-validated verdict.
  * A valid result is copied (`scopes` snapshotted) so the verifier cannot mutate
  * a live request's identity afterwards.
  */
 export function verifyAuth(authenticate: Authenticate, request: Request): AuthContext | Promise<AuthContext> {
   try {
     const result: unknown = authenticate(request);
-    if (isThenable(result)) return Promise.resolve(result).then(settleAuth, anonymous);
+    if (isThenable(result)) return new Promise<unknown>((resolve) => resolve(result)).then(settleAuth, anonymous);
     return settleAuth(result);
   } catch {
     return anonymous();

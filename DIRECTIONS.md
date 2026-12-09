@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-150
+    lenses: new-capability, hardening/DX
+    - Candidate A0 -- OPERATOR PIN 2026-12-08: a crafted native Promise skips async verdict validation; wrap it in a fresh Promise and pin concurrent per-request verdicts and abort-mid-verdict
+    - Candidate A1 -- W3C trace context: an incoming `traceparent` reaches every downstream call as a child span under the client's trace id, and is never part of the cache key
+    - Candidate A2 -- Owner-only `Mutation.updateReview(id: ID!, rating: Int, body: String): Review!`, so a reviewer can correct their review instead of stacking a second one
+    - Candidate B0 -- OPERATOR 2026-12-08 pin: a crafted-species native Promise skips async verdict validation; wrap the verdict in a fresh Promise and pin concurrent verdict isolation and abort-while-pending
+    - Candidate B1 -- Nothing runs after `close()` resolves: a verdict that settles after the drain cap must not send a single downstream call (async-auth follow-up, narrow slice of row 30)
+    - Candidate B2 -- `onDownstreamCall` "rejections are swallowed" is false for a cross-realm Promise: one such hook crashes the process (row 73, hook-hygiene half)
+    winner: A0
+    ship: pending (not yet decided)
   iter-149
     lenses: narrative-and-docs, new-capability
     - Candidate A1 -- GraphiQL docs say the bulk roots take "at most 100 ids per request", but one request reads 900 ids at 1 call: the cap is per field, and `maxComplexity` is the real request bound
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- W3C trace-context propagation: an incoming `traceparent` reaches every downstream call as a child span, and is never part of the cache key (first slice of row 10)
     - Candidate B3 -- Owner-only `Mutation.deleteReview(id: ID!): Review!`, the second write verb, at 1 downstream call; the deleted review is gone from every read shape in the same and later responses (row 107)
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED 43cb1da
   iter-148
     lenses: narrative-and-docs
     - Candidate A1 -- A review write keeps every cached `/reviews/by-ids` body that has no miss: 30 warm review permalinks after one write go from 30 re-read calls to 0
@@ -1142,4 +1152,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-114 scouted iterations
+115 scouted iterations
