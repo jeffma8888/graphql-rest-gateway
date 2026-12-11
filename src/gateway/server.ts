@@ -274,6 +274,8 @@ export interface GatewayServer {
    * in-flight `fetch` calls and `nodeListener` writes settle, or after a 5 s
    * cap. Safe to call twice (SIGINT then SIGTERM): a later call shares the
    * pending drain. It does not close an `http.Server`; the host does that.
+   * A request whose context is built after it resolves (an async verdict
+   * that settled past the cap) sends no downstream call.
    */
   close(): Promise<void>;
 }
@@ -664,6 +666,10 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
   // admitted after shuttingDown, so inFlight reaches 0 only once after it.
   let drainResolve: (() => void) | null = null;
   let drainPromise: Promise<void> | null = null;
+  // WHY: set once close() has resolved. A context built after that (an async
+  // verdict that settled past the drain cap) gets an already-aborted signal,
+  // so RestClient refuses every call at 0 sends: nothing runs after close().
+  let drained = false;
 
   // WHY memoised per Request: Yoga calls the context factory once per
   // operation, but hands every operation of one batched POST the same
@@ -685,7 +691,7 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
         onDownstreamCall: fixed.onDownstreamCall,
         // `/readyz` builds its own client without one: a prober leaving must
         // not cancel the check other probers share.
-        signal: request.signal,
+        signal: drained ? AbortSignal.abort() : request.signal,
         inFlightCalls,
         downstreamCache,
       });
@@ -808,7 +814,11 @@ query Sample {
                   resolve();
                 };
               });
-        drainPromise = fetches.then(() => drainListener.flushed(Math.max(0, deadline - Date.now())));
+        drainPromise = fetches
+          .then(() => drainListener.flushed(Math.max(0, deadline - Date.now())))
+          .then(() => {
+            drained = true;
+          });
       }
       return drainPromise;
     },

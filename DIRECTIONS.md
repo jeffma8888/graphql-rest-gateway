@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-151
+    lenses: hardening/DX, integration-and-adoption
+    - Candidate A1 -- Nothing runs after `close()` resolves: a verdict that settles after the 5 s drain cap sends 0 downstream calls (row 188)
+    - Candidate A2 -- `onDownstreamCall` "rejections are swallowed" is false for a cross-realm Promise: one such hook crashes the process (row 189)
+    - Candidate A3 -- The shutdown refusal is the only untyped edge refusal: `gateway.fetch` after `close()` is a bare 503 with an empty body, no content-type and no retry-after
+    - Candidate B1 -- The types an `authenticate` / `rateLimit` / `restBaseUrls` / `onDownstreamCall` author needs are importable by name from the package entry
+    - Candidate B2 -- `npm start` can authenticate for real: `AUTH_KEYS_FILE` builds the shipped `authenticate` seam from a sha256(key) → `{userId, scopes}` table (row 144, re-proposed)
+    - Candidate B3 -- Auth refusals speak HTTP: an all-refused `UNAUTHENTICATED` answers 401 + `WWW-Authenticate: Bearer`, an all-refused `FORBIDDEN` answers 403 `error="insufficient_scope", scope="write"` (row 141, re-proposed)
+    winner: A1
+    ship: pending (not yet decided)
   iter-150
     lenses: new-capability, hardening/DX
     - Candidate A0 -- OPERATOR PIN 2026-12-08: a crafted native Promise skips async verdict validation; wrap it in a fresh Promise and pin concurrent per-request verdicts and abort-mid-verdict
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B1 -- Nothing runs after `close()` resolves: a verdict that settles after the drain cap must not send a single downstream call (async-auth follow-up, narrow slice of row 30)
     - Candidate B2 -- `onDownstreamCall` "rejections are swallowed" is false for a cross-realm Promise: one such hook crashes the process (row 73, hook-hygiene half)
     winner: A0
-    ship: pending (not yet decided)
+    ship: PUSHED ebc311c
   iter-149
     lenses: narrative-and-docs, new-capability
     - Candidate A1 -- GraphiQL docs say the bulk roots take "at most 100 ids per request", but one request reads 900 ids at 1 call: the cap is per field, and `maxComplexity` is the real request bound
@@ -1152,4 +1162,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-115 scouted iterations
+116 scouted iterations
