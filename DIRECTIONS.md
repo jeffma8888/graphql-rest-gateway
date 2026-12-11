@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-154
+    lenses: performance-and-throughput, narrative-and-docs
+    - Candidate A1 -- Parse each cached body once: a warm TTL hit stops re-running JSON.parse and the contract check on every request (warm SAMPLE 211 → 183 µs, -13 %)
+    - Candidate A2 -- Quality gate on vitest `pool: 'threads'`: full suite 30.0-30.4 s → 25.0-25.3 s (-17 %), module-collect 75 s → 45-47 s, one config key, 0 test edits
+    - Candidate A3 -- Cheaper downstream transport: each sent call costs ~104-157 µs of gateway CPU through WHATWG `fetch`, vs ~69-94 µs through `node:http` with a keep-alive Agent
+    - Candidate B1 -- The `authenticate` row says a verifier timeout "answers `UNAUTHENTICATED` at 0 calls"; for every ungated read it actually answers 200 with data, as an anonymous caller
+    - Candidate B2 -- The GraphiQL docs say the bulk roots accept "at most 100 ids per request"; the cap is per field, and one request reads 900 ids at 1 call
+    - Candidate B3 -- `npm start` prints `http://localhost:4000` but listens on every interface, and the stub `Bearer user:42:write` token writes from the network (row 177)
+    winner: B1
+    ship: pending (not yet decided)
   iter-153
     lenses: performance-and-throughput
     - Candidate A1 -- One `close()` rule: delete the idle fast path and `DrainAwareListener.idle()`, so every close takes the same path and sets `drained`
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- Walk each fixed-cost operation once: the execute-time complexity walk re-measures an unchanged document on every request (about 100 µs per request on a 380-field document, about 20% of a warm reply)
     - Candidate B3 -- Compress small GraphQL replies synchronously: under host load, the threadpool hop makes a gzip reply cost 2.1-2.3× an identity reply (+387-514 µs), while `gzipSync` of the same 2.9 KB costs 31-34 µs
     winner: B1
-    ship: pending (not yet decided)
+    ship: PUSHED e4a515f
   iter-152
     lenses: integration-and-adoption, simplification-and-deletion
     - Candidate A1 -- OPERATOR pin 2026-12-10: the Shutdown headline and the server.ts WHY comment claim only what holds after `close()` resolves (optionally row 30 makes the strong claim true)
@@ -1182,4 +1192,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-118 scouted iterations
+119 scouted iterations

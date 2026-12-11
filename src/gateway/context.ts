@@ -98,7 +98,9 @@ export function parseAuth(authorization?: string | null): AuthContext {
  * It may return its verdict directly or as a Promise/thenable, because real
  * verifiers (`jwtVerify` against a remote JWKS, token introspection, an
  * API-key store lookup) are async. The gateway awaits it once per edge
- * request before anything executes, and imposes no timeout of its own.
+ * request before anything executes, and imposes no timeout of its own. A
+ * throw, rejection or malformed verdict is the anonymous caller, which still
+ * runs ungated reads (see `verifyAuth`).
  */
 export type Authenticate = (
   request: Request,
@@ -125,9 +127,11 @@ function snapshotAuth(value: unknown): AuthContext | null {
 }
 
 /**
- * Runs the verifier once and FAILS CLOSED: a throw, a rejection or a
- * malformed result becomes the anonymous caller, so the `UNAUTHENTICATED`/
- * `@requiresScope`/`pii` gates refuse it at 0 downstream calls. WHY the
+ * Runs the verifier once and FAILS CLOSED: a throw, a rejection (e.g. a
+ * verifier's own timeout) or a malformed result becomes the anonymous caller.
+ * That caller is not refused outright: `@requiresScope` fields answer
+ * `UNAUTHENTICATED` at 0 downstream calls, `pii` fields read `REDACTED`, and
+ * ungated reads still run. WHY the
  * error is swallowed rather than surfaced: its message may carry key or JWKS
  * detail, which must never reach a response body. A sync verdict is returned
  * as a value, so a sync verifier keeps the edge fully synchronous; a thenable
