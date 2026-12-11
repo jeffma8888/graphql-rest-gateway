@@ -638,8 +638,10 @@ function pickRows(text: string, source: RowSource, ids: readonly string[]): stri
  */
 export class DownstreamCache {
   private readonly entries = new Map<string, CachedBody>();
-  /** Bumped by `clear`; a fill started before a clear is dropped (see `filler`). */
+  /** Bumped by an unscoped `clear`; any fill started before one is dropped (see `filler`). */
   private generation = 0;
+  /** Bumped per route by a scoped `clear`; a fill of (or answering) a cleared route started before it is dropped. */
+  private readonly routeGenerations = new Map<string, number>();
   /**
    * Misses being filled right now, so concurrent identical misses share one
    * GET even with `coalesceInFlight` off. WHY replaced (not emptied) by
@@ -710,17 +712,21 @@ export class DownstreamCache {
   /**
    * A one-shot store for `key`, taken when the GET is sent and called only
    * once its body has passed the contract read. WHY it captures the
-   * generation: a GET in flight across a write may carry pre-write data, so
-   * if any clear happened meanwhile the body is not stored. `route` is
+   * generations: a GET in flight across a write may carry pre-write data, so
+   * the body is not stored if meanwhile an unscoped clear happened or a scoped
+   * one cleared its route (or, for a list GET, the route its rows answer).
+   * WHY a fill of any other route is still stored: it trusts the same declared
+   * `WRITE_INVALIDATES` table that already keeps that route's stored entries. `route` is
    * recorded so a scoped clear can find the entry, `keyed` (a by-key GET)
    * so a later subset read can be answered from it, and `rows` (a list GET)
    * so a later by-id read of its target can.
    */
   filler(key: string, route: string, keyed?: KeyedRead, rows?: ListRows): (body: SharedBody) => void {
     const generation = this.generation;
+    const routeGen = this.routeGeneration(route, rows);
     const subset = keyed && { scope: keyed.scope, ids: new Set(keyed.ids) };
     return (body) => {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || routeGen !== this.routeGeneration(route, rows)) return;
       // Re-inserted, so a refreshed key moves to the young end of the eviction order.
       this.entries.delete(key);
       if (this.entries.size >= MAX_CACHED_BODIES) {
@@ -729,6 +735,11 @@ export class DownstreamCache {
       }
       this.entries.set(key, { status: body.status, text: body.text, expires: Date.now() + this.ttlMs, route, keyed: subset, rows, rowIds: rows && rowIdsOf(body.text, rows.source) });
     };
+  }
+
+  /** The scoped-clear count of `route` and of the route its rows answer, as one comparable key. */
+  private routeGeneration(route: string, rows?: ListRows): string {
+    return `${this.routeGenerations.get(route) ?? 0}:${rows ? (this.routeGenerations.get(rows.source.target) ?? 0) : 0}`;
   }
 
   /** The registry of this generation's in-flight fills (see `fills`). */
@@ -741,17 +752,20 @@ export class DownstreamCache {
    * answer one of `routes` (WHY: a source must never answer a route a write
    * cleared), or every entry when `routes` is undefined, and every in-flight fill: called when a write is sent and again
    * when it settles. An entry `keep` accepts survives a scoped clear, even as
-   * a row source (see `keptByWrite`). WHY the generation bump and the new `fills` stay global
-   * even when scoped: a fill does not know yet which entries a write changed
-   * downstream, so dropping all of them is the conservative guard.
+   * a row source (see `keptByWrite`). WHY a scoped clear bumps only the
+   * generations of `routes`: an in-flight fill of a route the write cannot
+   * change carries no pre-write data, so it is stored (see `filler`). WHY the
+   * new `fills` stays global even when scoped: a GET sent after any write
+   * must never join a fill sent before it, whatever its route.
    */
   clear(routes?: readonly string[], keep?: (entry: CachedBody) => boolean): void {
-    this.generation += 1;
     this.fills = new InFlightCalls();
     if (routes === undefined) {
+      this.generation += 1;
       this.entries.clear();
       return;
     }
+    for (const route of routes) this.routeGenerations.set(route, (this.routeGenerations.get(route) ?? 0) + 1);
     for (const [key, entry] of this.entries) {
       if (keep?.(entry)) continue;
       if (routes.includes(entry.route) || (entry.rows && routes.includes(entry.rows.source.target))) this.entries.delete(key);

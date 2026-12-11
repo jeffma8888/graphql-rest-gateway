@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-153
+    lenses: performance-and-throughput
+    - Candidate A1 -- One `close()` rule: delete the idle fast path and `DrainAwareListener.idle()`, so every close takes the same path and sets `drained`
+    - Candidate A2 -- One option-key table: `KNOWN_KEYS = Object.keys(OPTION_ENV)`, delete options.ts's 19-line `KNOWN_KEY_SET` Record (row 130)
+    - Candidate A3 -- One by-id loader factory: `authorById` / `bookById` / `reviewById` share one `byId(fetch)` body in loaders.ts
+    - Candidate B1 -- A review write stops discarding unrelated in-flight TTL fills: the next `authors { books }` read after a write that overlapped it goes from 2 calls / ~89 ms to 0 calls / ~2 ms
+    - Candidate B2 -- Walk each fixed-cost operation once: the execute-time complexity walk re-measures an unchanged document on every request (about 100 µs per request on a 380-field document, about 20% of a warm reply)
+    - Candidate B3 -- Compress small GraphQL replies synchronously: under host load, the threadpool hop makes a gzip reply cost 2.1-2.3× an identity reply (+387-514 µs), while `gzipSync` of the same 2.9 KB costs 31-34 µs
+    winner: B1
+    ship: pending (not yet decided)
   iter-152
     lenses: integration-and-adoption, simplification-and-deletion
     - Candidate A1 -- OPERATOR pin 2026-12-10: the Shutdown headline and the server.ts WHY comment claim only what holds after `close()` resolves (optionally row 30 makes the strong claim true)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - B2 -- One `close()` rule: delete the idle fast path and `DrainAwareListener.idle()`, so every `close()` sets `drained`
     - B3 -- Shrink the internal module surface: drop `export` from 30 src symbols that no other src, test, or benchmark file imports
     winner: A2
-    ship: pending (not yet decided)
+    ship: PUSHED aebb741
   iter-151
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- Nothing runs after `close()` resolves: a verdict that settles after the 5 s drain cap sends 0 downstream calls (row 188)
@@ -1172,4 +1182,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-117 scouted iterations
+118 scouted iterations

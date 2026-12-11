@@ -331,7 +331,7 @@ describe('EB8/EB9: RestClient level', () => {
   });
 });
 
-describe('EB10: a fill in flight across a write is never stored', () => {
+describe('EB10: a fill in flight across a write is dropped only for a route the write clears', () => {
   it('held GET /reviews/by-book released after the write: a later read refetches and lists the review', async () => {
     const { be, gw } = await setup();
     const R = '{ book(id: "a1-b1") { id reviews { id } } }';
@@ -346,7 +346,7 @@ describe('EB10: a fill in flight across a write is never stored', () => {
     expect(bookReviewIds(later.body)).toContain(id);
   });
 
-  it('held GET /authors released after the write: not stored, a later read costs 1 /authors call', async () => {
+  it('held GET /authors released after the write: stored, a later read costs 0 calls', async () => {
     const { be, gw } = await setup();
     const R = '{ authors(first: 2) { edges { node { id name } } } }';
     be.hold('/authors');
@@ -357,8 +357,8 @@ describe('EB10: a fill in flight across a write is never stored', () => {
     const a = await A;
     expect(a.errors).toBeUndefined();
     const later = await run(gw, be, R);
-    expect(later.calls).toEqual(['GET /authors']);
-    expect(later.total).toBe(1);
+    expect(later.calls).toEqual([]);
+    expect(later.total).toBe(0);
   });
 });
 
