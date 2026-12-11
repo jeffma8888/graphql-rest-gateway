@@ -1,6 +1,16 @@
 # Foundry directions
 
 foundry directions -- graphql-rest-gateway
+  iter-152
+    lenses: integration-and-adoption, simplification-and-deletion
+    - Candidate A1 -- OPERATOR pin 2026-12-10: the Shutdown headline and the server.ts WHY comment claim only what holds after `close()` resolves (optionally row 30 makes the strong claim true)
+    - Candidate A2 -- The types an `authenticate` / `rateLimit` / `restBaseUrls` / `onDownstreamCall` author implements are importable by name from the package entry
+    - Candidate A3 -- A closed gateway answers in the wire formats its consumers already parse: `/readyz` gets the documented `{"status":"unready","code":…}` body, and GraphQL routes get typed JSON plus `connection: close`
+    - B1 -- OPERATOR 2026-12-10 pin: the Shutdown headline (README:205) and the server.ts WHY comment (669-671) claim only what holds after `close()` resolves
+    - B2 -- One `close()` rule: delete the idle fast path and `DrainAwareListener.idle()`, so every `close()` sets `drained`
+    - B3 -- Shrink the internal module surface: drop `export` from 30 src symbols that no other src, test, or benchmark file imports
+    winner: A2
+    ship: pending (not yet decided)
   iter-151
     lenses: hardening/DX, integration-and-adoption
     - Candidate A1 -- Nothing runs after `close()` resolves: a verdict that settles after the 5 s drain cap sends 0 downstream calls (row 188)
@@ -10,7 +20,7 @@ foundry directions -- graphql-rest-gateway
     - Candidate B2 -- `npm start` can authenticate for real: `AUTH_KEYS_FILE` builds the shipped `authenticate` seam from a sha256(key) → `{userId, scopes}` table (row 144, re-proposed)
     - Candidate B3 -- Auth refusals speak HTTP: an all-refused `UNAUTHENTICATED` answers 401 + `WWW-Authenticate: Bearer`, an all-refused `FORBIDDEN` answers 403 `error="insufficient_scope", scope="write"` (row 141, re-proposed)
     winner: A1
-    ship: pending (not yet decided)
+    ship: PUSHED edbbb28
   iter-150
     lenses: new-capability, hardening/DX
     - Candidate A0 -- OPERATOR PIN 2026-12-08: a crafted native Promise skips async verdict validation; wrap it in a fresh Promise and pin concurrent per-request verdicts and abort-mid-verdict
@@ -1162,4 +1172,4 @@ foundry directions -- graphql-rest-gateway
     - Candidate B3 — GraphQL config file for schema discovery by editor tooling and client codegen
     winner: B1
     ship: REVERTED
-116 scouted iterations
+117 scouted iterations

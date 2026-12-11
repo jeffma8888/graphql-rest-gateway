@@ -668,7 +668,9 @@ export function createGateway(opts: GatewayOptions): GatewayServer {
   let drainPromise: Promise<void> | null = null;
   // WHY: set once close() has resolved. A context built after that (an async
   // verdict that settled past the drain cap) gets an already-aborted signal,
-  // so RestClient refuses every call at 0 sends: nothing runs after close().
+  // so RestClient refuses every call at 0 sends. A request already executing
+  // when the cap released close() is not aborted here: it can still send
+  // further calls, writes included, each bounded only by downstreamTimeoutMs.
   let drained = false;
 
   // WHY memoised per Request: Yoga calls the context factory once per
